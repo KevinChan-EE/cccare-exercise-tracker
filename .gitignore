@@ -5,3 +5,8 @@ dist/
 .validation/
 .DS_Store
 *.log
+
+# Local caches and non-Kiro links created by the skills installer
+.agents/
+.claude/
+agent/
