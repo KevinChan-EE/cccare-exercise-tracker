@@ -31,6 +31,8 @@ All future data sources use the same API, so connecting the Arduino will not req
 
 ```text
 cccare-exercise-tracker/
+├── bridge/
+│   └── arduino-bridge.mjs   Existing-sketch Arduino-to-API bridge
 ├── migrations/
 │   └── 0001_initial.sql    D1 database tables and indexes
 ├── public/
@@ -67,6 +69,93 @@ Wrangler prints a local address, normally `http://localhost:8787`. Open that add
 6. Select the arrow on the workout row to view all exercise results.
 
 You can instead select **Start manually**, adjust the BPM slider, and use **Add rep**, **Skip exercise**, or **Finish early**.
+
+## Connect the existing Arduino without changing its sketch
+
+The included laptop bridge reads the pipe-separated `/data` response already provided by the Arduino sketch. It turns Arduino workout states into start, live-update, and completion requests for this website.
+
+### Local connection on Windows
+
+Complete `npm.cmd install` while the computer still has internet access. Then use two PowerShell windows.
+
+In the first PowerShell window, start the website:
+
+```powershell
+cd C:\Users\Bob\cccare-exercise-tracker
+npm.cmd run dev
+```
+
+Keep that window open. Connect the computer's Wi-Fi to the Arduino network:
+
+```text
+Network: Wearable Exersize Tracker
+Password: 12345678
+```
+
+Windows may report that this network has no internet. Stay connected because that is expected for the Arduino access point.
+
+In a second PowerShell window, start the bridge:
+
+```powershell
+cd C:\Users\Bob\cccare-exercise-tracker
+npm.cmd run bridge
+```
+
+The default connection addresses are:
+
+```text
+Arduino: http://192.168.4.1
+Website: http://localhost:8787
+```
+
+The bridge should print:
+
+```text
+[Website] API and database connected.
+[Arduino] Ready. Start the workout at http://192.168.4.1
+```
+
+Open these two browser tabs:
+
+- `http://localhost:8787/#dashboard` for the CCCARE dashboard
+- `http://192.168.4.1` for the Arduino's existing workout controls
+
+Start the workout from the Arduino page. The bridge detects the active state and the dashboard begins showing the real exercise, rep, BPM, and elapsed-time values. When the Arduino finishes, the bridge saves the results in workout history.
+
+### Change bridge settings
+
+Pass settings after the extra `--` separator:
+
+```powershell
+npm.cmd run bridge -- --participant "Michael" --device-name "Wrist Tracker 01"
+```
+
+If the Arduino uses another address:
+
+```powershell
+npm.cmd run bridge -- --arduino-url http://192.168.4.1
+```
+
+To send data to a deployed Cloudflare website instead of the local website:
+
+```powershell
+npm.cmd run bridge -- --api-url https://YOUR-WORKER.workers.dev
+```
+
+For the deployed website, the laptop needs two network routes: Wi-Fi connected to the Arduino plus Ethernet, USB phone tethering, or another Wi-Fi adapter for internet access.
+
+View every setting with:
+
+```powershell
+npm.cmd run bridge -- --help
+```
+
+### Bridge troubleshooting
+
+- If the bridge cannot reach the Arduino, confirm the laptop is connected to the Arduino access point and open `http://192.168.4.1/data` in a browser.
+- If the bridge cannot reach the website, confirm `npm.cmd run dev` is still running in the first PowerShell window.
+- The bridge retries failed connections and reports its expected Arduino and website addresses.
+- Press **Ctrl+C** in the bridge window to stop forwarding.
 
 ## Free internet deployment
 
@@ -226,7 +315,13 @@ Change the UNO R4 WiFi from access-point mode to Wi-Fi client mode. It sends the
 
 ### Method 2: Laptop bridge with the current sketch
 
-Keep the current Arduino code unchanged. A laptop program polls the Arduino's local `/data` endpoint, converts the pipe-separated fields into this API's JSON format, and forwards them to the Worker.
+Keep the current Arduino code unchanged and run the included bridge:
+
+```bash
+npm run bridge
+```
+
+The bridge polls the Arduino's local `/data` endpoint, converts its pipe-separated fields into this API's JSON format, and forwards each workout to the website. See **Connect the existing Arduino without changing its sketch** above for the complete Windows procedure.
 
 The existing fields map as follows:
 
@@ -253,6 +348,7 @@ npm run typecheck          # Check Worker TypeScript
 npm run db:migrate:local   # Apply migrations to local D1
 npm run db:migrate:remote  # Apply migrations to cloud D1
 npm run dev                # Start local Wrangler development
+npm run bridge             # Forward the existing Arduino /data output
 npm run deploy             # Deploy to Cloudflare
 ```
 
