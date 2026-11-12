@@ -136,6 +136,83 @@ String jsonEscape(const String &value) {
   return escaped;
 }
 
+// --- PATIENT NAME ---
+// The local page sends the name with the Start command, for example
+// POST /api/commands/start?t=123&name=Jane%20Doe
+const unsigned int MAX_NAME_LENGTH = 40;
+
+int hexValue(char c) {
+  if (c >= '0' && c <= '9') return c - '0';
+  if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+  if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+  return -1;
+}
+
+// Returns true when the request line has a name parameter. A badly
+// encoded value is returned as an empty string so it fails validation.
+bool readNameParam(const String &requestLine, String &decoded) {
+  int start = requestLine.indexOf("?name=");
+  if (start < 0) start = requestLine.indexOf("&name=");
+  if (start < 0) return false;
+  start += 6;
+
+  int end = start;
+  while (end < (int)requestLine.length()) {
+    char c = requestLine.charAt(end);
+    if (c == '&' || c == ' ') break;
+    end++;
+  }
+
+  decoded = "";
+  for (int i = start; i < end; i++) {
+    char c = requestLine.charAt(i);
+    if (c == '+') {
+      c = ' ';
+    } else if (c == '%') {
+      if (i + 2 >= end) {
+        decoded = "";
+        return true;
+      }
+      int high = hexValue(requestLine.charAt(i + 1));
+      int low = hexValue(requestLine.charAt(i + 2));
+      if (high < 0 || low < 0) {
+        decoded = "";
+        return true;
+      }
+      c = (char)(high * 16 + low);
+      i += 2;
+    }
+    decoded += c;
+  }
+  return true;
+}
+
+// Allows letters, numbers, spaces, hyphens, apostrophes, and periods.
+// Repeated spaces are collapsed. The OLED font only supports these
+// characters reliably.
+bool cleanPatientName(const String &raw, String &clean) {
+  clean = "";
+  bool lastWasSpace = true;
+
+  for (unsigned int i = 0; i < raw.length(); i++) {
+    char c = raw.charAt(i);
+    if (c == ' ') {
+      if (!lastWasSpace) clean += ' ';
+      lastWasSpace = true;
+      continue;
+    }
+
+    bool allowed = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
+                   (c >= '0' && c <= '9') || c == '-' || c == '\'' || c == '.';
+    if (!allowed) return false;
+    clean += c;
+    lastWasSpace = false;
+  }
+
+  clean.trim();
+  return clean.length() > 0 && clean.length() <= MAX_NAME_LENGTH;
+}
+
 String makeSessionId() {
   String id = DEVICE_ID;
   id += "-";
@@ -632,7 +709,7 @@ const char MAIN_PAGE[] = R"HTML(<!doctype html>
 <title>CCCARE Wearable Tracker</title>
 <style>
 :root{color-scheme:dark;--bg:#080b11;--card:#151a25;--line:#303747;--text:#f6f8fb;--muted:#9ba5b8;--cyan:#25e0c0;--pink:#ff4d91;--amber:#ffb648;--red:#ff6474}
-*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font-family:Arial,sans-serif;min-height:100vh}.wrap{width:min(620px,calc(100% - 28px));margin:0 auto;padding:28px 0 60px}h1{margin:4px 0 8px;font-size:clamp(28px,7vw,42px)}h2{margin:0;font-size:22px}.eyebrow{color:var(--cyan);font-size:12px;font-weight:800;letter-spacing:.15em;text-transform:uppercase}.muted{color:var(--muted)}.card{background:var(--card);border:1px solid var(--line);border-radius:20px;padding:20px;margin-top:18px}.row{display:flex;justify-content:space-between;align-items:center;gap:12px}.pill{border:1px solid var(--line);border-radius:999px;padding:8px 12px;color:var(--muted);font-size:13px}.pill.ok{color:var(--cyan);border-color:#256f66}.pill.bad{color:var(--red);border-color:#71333c}.metric{font-size:52px;font-weight:800;color:var(--cyan);margin:18px 0 4px}.bpm{font-size:28px;font-weight:800;color:var(--pink)}.buttons{display:grid;gap:10px;margin-top:18px}.two{grid-template-columns:1fr 1fr}button{border:0;border-radius:13px;padding:15px 16px;font-size:16px;font-weight:800;cursor:pointer;background:var(--cyan);color:#06120f}button.secondary{background:#302b52;color:#d9d0ff;border:1px solid #5b508e}button.danger{background:#3b1c24;color:#ff9aaa;border:1px solid #74303f}button:disabled{opacity:.45;cursor:wait}.hidden{display:none}.exercise{display:flex;justify-content:space-between;padding:12px 0;border-bottom:1px solid var(--line)}.exercise:last-child{border-bottom:0}.cloud-note{min-height:20px;margin-top:10px;font-size:13px;color:var(--muted)}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font-family:Arial,sans-serif;min-height:100vh}.wrap{width:min(620px,calc(100% - 28px));margin:0 auto;padding:28px 0 60px}h1{margin:4px 0 8px;font-size:clamp(28px,7vw,42px)}h2{margin:0;font-size:22px}.eyebrow{color:var(--cyan);font-size:12px;font-weight:800;letter-spacing:.15em;text-transform:uppercase}.muted{color:var(--muted)}.card{background:var(--card);border:1px solid var(--line);border-radius:20px;padding:20px;margin-top:18px}.row{display:flex;justify-content:space-between;align-items:center;gap:12px}.pill{border:1px solid var(--line);border-radius:999px;padding:8px 12px;color:var(--muted);font-size:13px}.pill.ok{color:var(--cyan);border-color:#256f66}.pill.bad{color:var(--red);border-color:#71333c}.metric{font-size:52px;font-weight:800;color:var(--cyan);margin:18px 0 4px}.bpm{font-size:28px;font-weight:800;color:var(--pink)}.buttons{display:grid;gap:10px;margin-top:18px}.two{grid-template-columns:1fr 1fr}button{border:0;border-radius:13px;padding:15px 16px;font-size:16px;font-weight:800;cursor:pointer;background:var(--cyan);color:#06120f}button.secondary{background:#302b52;color:#d9d0ff;border:1px solid #5b508e}button.danger{background:#3b1c24;color:#ff9aaa;border:1px solid #74303f}button:disabled{opacity:.45;cursor:wait}.hidden{display:none}.exercise{display:flex;justify-content:space-between;padding:12px 0;border-bottom:1px solid var(--line)}.exercise:last-child{border-bottom:0}.cloud-note{min-height:20px;margin-top:10px;font-size:13px;color:var(--muted)}.field{display:block;margin-top:16px;color:var(--muted);font-size:14px;font-weight:700}.field input{display:block;width:100%;margin-top:8px;padding:14px;border:1px solid var(--line);border-radius:12px;background:#0b0f17;color:var(--text);font-size:18px}.field input:focus{outline:2px solid var(--cyan);border-color:var(--cyan)}.field-error{min-height:18px;margin:8px 0 0;color:var(--red);font-size:14px}
 </style>
 </head>
 <body>
@@ -647,7 +724,11 @@ const char MAIN_PAGE[] = R"HTML(<!doctype html>
 
   <section id="ready-view" class="card">
     <p class="eyebrow">Ready</p>
-    <h2 id="ready-name">Test Patient</h2>
+    <h2>Welcome</h2>
+    <label class="field">Your name
+      <input id="name-input" maxlength="40" autocomplete="off" autocapitalize="words" placeholder="Enter your name">
+    </label>
+    <p id="name-error" class="field-error" role="alert"></p>
     <p class="muted">Start when the sensor is secured.</p>
     <div class="buttons"><button id="start-button">Start Workout</button></div>
   </section>
@@ -667,6 +748,10 @@ const char MAIN_PAGE[] = R"HTML(<!doctype html>
     <p class="eyebrow">Session finished</p>
     <h2>Workout summary</h2>
     <div id="summary"></div>
+    <label class="field">Name for the next workout
+      <input id="restart-name-input" maxlength="40" autocomplete="off" autocapitalize="words" placeholder="Enter your name">
+    </label>
+    <p id="restart-name-error" class="field-error" role="alert"></p>
     <div class="buttons"><button id="restart-button">Restart Workout</button></div>
   </section>
 
@@ -682,6 +767,15 @@ let voiceSession='';
 let spokenExercise=-1;
 let spokenReps=0;
 let lastEncouragement='';
+let previousState='';
+
+// Must match cleanPatientName() in the sketch.
+const NAME_PATTERN=/^[A-Za-z0-9 .'\-]{1,40}$/;
+const NAME_RULES='Use up to 40 letters, numbers, spaces, hyphens, apostrophes, or periods.';
+
+function cleanName(value){
+  return value.replace(/\s+/g,' ').trim();
+}
 
 if('speechSynthesis' in window)window.speechSynthesis.cancel();
 
@@ -746,7 +840,12 @@ function render(s){
   $('ready-view').classList.toggle('hidden',s.state!=='ready');
   $('active-view').classList.toggle('hidden',s.state!=='active');
   $('finished-view').classList.toggle('hidden',s.state!=='finished');
-  $('ready-name').textContent=s.participantName;
+  // Fill the restart box with this patient's name once, when the workout
+  // finishes. Later polls leave it alone so typing is not overwritten.
+  if(s.state==='finished'&&previousState!=='finished'&&!$('restart-name-input').value){
+    $('restart-name-input').value=s.participantName||'';
+  }
+  previousState=s.state;
   $('exercise-name').textContent=s.exerciseName;
   $('reps').textContent=s.currentReps;
   $('target').textContent=s.targetReps;
@@ -898,20 +997,30 @@ function setButtonsDisabled(value){
   ['start-button','skip-button','end-button','restart-button'].forEach(id=>$(id).disabled=value);
 }
 
-async function sendCommand(command){
+async function sendCommand(command,name){
   if(localBusy)return;
   localBusy=true;
   setButtonsDisabled(true);
   try{
-    const response=await fetchWithTimeout('/api/commands/'+encodeURIComponent(command)+'?t='+Date.now(),{method:'POST'},3000);
+    let url='/api/commands/'+encodeURIComponent(command)+'?t='+Date.now();
+    if(name)url+='&name='+encodeURIComponent(name);
+    const response=await fetchWithTimeout(url,{method:'POST'},3000);
     const result=await response.json().catch(()=>({}));
     if(!response.ok||result.ok!==true)throw new Error(result.message||'Command failed');
     lastStateAt=Date.now();
+    if(command==='start'){
+      $('name-input').value='';
+      $('restart-name-input').value='';
+    }
     render(result.state);
     syncCloud(result.state);
   }catch(error){
     $('local-status').textContent='Command failed - press again';
     $('local-status').className='pill bad';
+    if(command==='start'){
+      $('name-error').textContent=error.message;
+      $('restart-name-error').textContent=error.message;
+    }
   }finally{
     localBusy=false;
     setButtonsDisabled(false);
@@ -922,15 +1031,29 @@ $('voice-button').addEventListener('click',()=>{
   enableVoice();
   speakSafe('Voice enabled. I will count your repetitions and encourage you.');
 });
-$('start-button').addEventListener('click',()=>{
+function startWithName(inputId,errorId,spoken){
+  const name=cleanName($(inputId).value);
+  if(!NAME_PATTERN.test(name)){
+    $(errorId).textContent=name?NAME_RULES:'Please enter your name.';
+    $(inputId).focus();
+    return;
+  }
+  $(errorId).textContent='';
+  $(inputId).value=name;
   enableVoice();
-  speakSafe('Starting workout');
-  sendCommand('start');
+  speakSafe(spoken);
+  sendCommand('start',name);
+}
+
+$('start-button').addEventListener('click',()=>startWithName('name-input','name-error','Starting workout'));
+$('restart-button').addEventListener('click',()=>startWithName('restart-name-input','restart-name-error','Restarting workout'));
+$('name-input').addEventListener('input',()=>{$('name-error').textContent='';});
+$('restart-name-input').addEventListener('input',()=>{$('restart-name-error').textContent='';});
+$('name-input').addEventListener('keydown',event=>{
+  if(event.key==='Enter')startWithName('name-input','name-error','Starting workout');
 });
-$('restart-button').addEventListener('click',()=>{
-  enableVoice();
-  speakSafe('Restarting workout');
-  sendCommand('start');
+$('restart-name-input').addEventListener('keydown',event=>{
+  if(event.key==='Enter')startWithName('restart-name-input','restart-name-error','Restarting workout');
 });
 $('skip-button').addEventListener('click',()=>sendCommand('skip'));
 $('end-button').addEventListener('click',()=>sendCommand('end'));
@@ -964,7 +1087,7 @@ void handleWebClient() {
         lineComplete = true;
         break;
       }
-      if (c != '\r' && requestLine.length() < 180) requestLine += c;
+      if (c != '\r' && requestLine.length() < 240) requestLine += c;
     }
   }
 
@@ -979,9 +1102,24 @@ void handleWebClient() {
     sendState(client);
   } else if ((requestLine.startsWith("POST /api/commands/start") ||
               requestLine.indexOf("cmd=start") >= 0)) {
-    bool accepted = workoutState != 1;
-    if (accepted) startWorkout();
-    sendCommandResponse(client, accepted, accepted ? "Workout started." : "Workout is already active.");
+    // Without a name parameter the current name is kept, so older
+    // clients that only send "start" still work.
+    String rawName;
+    String cleanName;
+    bool hasName = readNameParam(requestLine, rawName);
+    bool nameOk = !hasName || cleanPatientName(rawName, cleanName);
+    bool alreadyActive = workoutState == 1;
+    bool accepted = nameOk && !alreadyActive;
+
+    if (accepted) {
+      if (hasName) userName = cleanName;
+      startWorkout();
+    }
+
+    const char *message = "Workout started.";
+    if (alreadyActive) message = "Workout is already active.";
+    else if (!nameOk) message = "Use up to 40 letters, numbers, spaces, hyphens, apostrophes, or periods.";
+    sendCommandResponse(client, accepted, message);
   } else if ((requestLine.startsWith("POST /api/commands/skip") ||
               requestLine.indexOf("cmd=skip") >= 0)) {
     bool accepted = workoutState == 1 && currentRoutine < NUM_EXERCISES;
