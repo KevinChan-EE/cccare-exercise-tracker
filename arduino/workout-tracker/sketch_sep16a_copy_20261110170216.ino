@@ -62,8 +62,17 @@ unsigned long lastMpuConnectionCheck = 0;
 unsigned long lastMpuReconnectAttempt = 0;
 const unsigned long MPU_CONNECTION_CHECK_INTERVAL = 1000;
 const unsigned long MPU_RECONNECT_INTERVAL = 2000;
-const float REP_THRESHOLD = 1.33;
-const float REST_THRESHOLD = 1.13;
+// Rep thresholds are measured from the sensor's own resting reading instead
+// of assuming exactly 1.00 g. Cheap MPU modules often read 0.92-1.10 g at
+// rest, which made the old fixed 1.33 g / 1.13 g thresholds miss reps or
+// never rearm. With a perfect sensor these match the old thresholds.
+const float REP_DELTA = 0.33;                    // movement needed to count a rep (g)
+const float REST_DELTA = 0.13;                   // must settle below this before the next rep (g)
+const float SMOOTHING_MS = 100.0;                // movement smoothing time constant
+const float RESTING_ADAPT_MS = 5000.0;           // how quickly the resting reading is learned
+const float STILL_LIMIT = 0.02;                  // change below this means the sensor is still (g)
+const float RESTING_MIN = 0.85;
+const float RESTING_MAX = 1.20;
 const unsigned long MIN_REP_INTERVAL = 1500;     // fastest allowed rep
 const unsigned long PEAK_HOLD_INTERVAL = 100;    // movement must last this long
 const unsigned long REST_HOLD_INTERVAL = 500;    // stillness needed before next rep
@@ -76,8 +85,29 @@ unsigned long peakStartedAt = 0;
 unsigned long exerciseDoneAt = 0;
 unsigned long lastRepTime = 0;
 unsigned long lastAccelSample = 0;
+unsigned long lastMagnitudeAt = 0;
 int repsDone = 0;
 float smoothedMagnitude = 1.0;
+float restingMagnitude = 1.0;
+bool restingReady = false;
+
+// --- REP DIAGNOSTICS (Serial Monitor, 115200 baud) ---
+// Prints one line per second during a workout so you can see whether the
+// sensor is sampled often enough and how hard each movement is.
+const bool REP_DEBUG = true;
+unsigned long diagStartedAt = 0;
+unsigned long diagSamples = 0;
+unsigned long diagLongestGap = 0;
+float diagPeakMovement = 0;
+
+// --- WEB SERVER TIMING ---
+// Every Wi-Fi call on the UNO R4 is a blocking command to its separate
+// Wi-Fi chip over a 115200 baud serial link. These limits keep those calls
+// from starving the accelerometer.
+const unsigned long SERVER_POLL_INTERVAL = 25;    // check for page requests this often
+const unsigned long REQUEST_READ_TIMEOUT = 300;   // wait this long for a request to arrive
+const size_t RESPONSE_CHUNK_BYTES = 256;          // about 22 ms on the serial link
+unsigned long lastServerPoll = 0;
 
 // --- WORKOUT PLAN ---
 const int NUM_EXERCISES = 3;
@@ -247,8 +277,7 @@ void resetRepDetector() {
   peakStartedAt = 0;
   exerciseDoneAt = 0;
   lastRepTime = millis();
-  lastAccelSample = 0;
-  smoothedMagnitude = 1.0;
+  smoothedMagnitude = restingMagnitude;
 }
 
 void startWorkout() {
@@ -466,6 +495,9 @@ bool initializeMpuSensor() {
     return false;
   }
 
+  // A reconnected sensor may be a different module, so learn its resting
+  // reading again from the first sample.
+  restingReady = false;
   resetRepDetector();
   Serial.print("MPU sensor connected at 0x");
   Serial.println(mpuAddress, HEX);
@@ -493,32 +525,14 @@ void checkMpuConnection() {
   }
 }
 
-void sampleAccelerometer() {
-  if (workoutState != 1 || currentRoutine >= NUM_EXERCISES) return;
-
-  unsigned long now = millis();
-
-  // The exercise is finished. Keep showing the final count (for example
-  // 12/12) long enough for the page to display and say it, then move on.
-  // No new reps are counted during this pause.
-  if (repsDone >= targetReps[currentRoutine]) {
-    if (exerciseDoneAt == 0) exerciseDoneAt = now;
-    if (now - exerciseDoneAt < EXERCISE_DONE_HOLD) return;
-    advanceAfterCompletedExercise();
-    return;
-  }
-
-  if (!mpuConnected) return;
-  if (now - lastAccelSample < ACCEL_SAMPLE_INTERVAL) return;
-  lastAccelSample = now;
-
+bool readAccelMagnitude(float &magnitude) {
   Wire.beginTransmission(mpuAddress);
   Wire.write(0x3B);
   if (Wire.endTransmission(false) != 0) {
     mpuConnected = false;
     resetRepDetector();
     Serial.println("MPU sensor read failed; reconnecting");
-    return;
+    return false;
   }
 
   Wire.requestFrom(mpuAddress, (byte)6, (byte)true);
@@ -526,7 +540,7 @@ void sampleAccelerometer() {
     mpuConnected = false;
     resetRepDetector();
     Serial.println("MPU sensor returned incomplete data");
-    return;
+    return false;
   }
 
   int16_t rawX = (Wire.read() << 8) | Wire.read();
@@ -536,13 +550,102 @@ void sampleAccelerometer() {
   float gX = rawX / 16384.0;
   float gY = rawY / 16384.0;
   float gZ = rawZ / 16384.0;
-  float magnitude = sqrt((gX * gX) + (gY * gY) + (gZ * gZ));
+  magnitude = sqrt((gX * gX) + (gY * gY) + (gZ * gZ));
+  return true;
+}
 
-  smoothedMagnitude = (smoothedMagnitude * 0.8) + (magnitude * 0.2);
+void printRepDiagnostics(unsigned long now) {
+  if (!REP_DEBUG || workoutState != 1) {
+    diagStartedAt = 0;
+    return;
+  }
+  if (diagStartedAt == 0) {
+    diagStartedAt = now;
+    diagSamples = 0;
+    diagLongestGap = 0;
+    diagPeakMovement = 0;
+    return;
+  }
+  if (now - diagStartedAt < 1000) return;
+
+  Serial.print("[Reps] samples/s=");
+  Serial.print(diagSamples * 1000UL / (now - diagStartedAt));
+  Serial.print(" longest gap=");
+  Serial.print(diagLongestGap);
+  Serial.print(" ms resting=");
+  Serial.print(restingMagnitude, 3);
+  Serial.print(" g peak movement=");
+  Serial.print(diagPeakMovement, 3);
+  Serial.print(" g (needs ");
+  Serial.print(REP_DELTA, 2);
+  Serial.print(") reps=");
+  Serial.println(repsDone);
+
+  diagStartedAt = now;
+  diagSamples = 0;
+  diagLongestGap = 0;
+  diagPeakMovement = 0;
+}
+
+void sampleAccelerometer() {
+  unsigned long now = millis();
+  bool counting = workoutState == 1 && currentRoutine < NUM_EXERCISES;
+
+  // The exercise is finished. Keep showing the final count (for example
+  // 12/12) long enough for the page to display and say it, then move on.
+  // No new reps are counted during this pause.
+  if (counting && repsDone >= targetReps[currentRoutine]) {
+    lastAccelSample = now;  // this pause is intentional, not a sampling gap
+    if (exerciseDoneAt == 0) exerciseDoneAt = now;
+    if (now - exerciseDoneAt < EXERCISE_DONE_HOLD) return;
+    advanceAfterCompletedExercise();
+    return;
+  }
+
+  if (!mpuConnected) return;
+  if (now - lastAccelSample < ACCEL_SAMPLE_INTERVAL) return;
+  unsigned long gap = now - lastAccelSample;
+  lastAccelSample = now;
+
+  // The sensor is also read before Start so it can learn its resting
+  // reading while the patient gets ready. Reps are only counted when active.
+  float magnitude;
+  if (!readAccelMagnitude(magnitude)) return;
+
+  if (!restingReady) {
+    restingMagnitude = constrain(magnitude, RESTING_MIN, RESTING_MAX);
+    smoothedMagnitude = restingMagnitude;
+    lastMagnitudeAt = now;
+    restingReady = true;
+    return;
+  }
+
+  // Time-based smoothing behaves the same whether the loop is fast or slow.
+  float dt = now - lastMagnitudeAt;
+  if (dt > 200) dt = 200;
+  lastMagnitudeAt = now;
+  float change = magnitude - smoothedMagnitude;
+  smoothedMagnitude += (1.0 - expf(-dt / SMOOTHING_MS)) * change;
+
+  // Learn the resting reading only while the sensor is still and no rep
+  // is in progress.
+  if (!repStarted && peakStartedAt == 0 && fabsf(change) < STILL_LIMIT) {
+    restingMagnitude += (1.0 - expf(-dt / RESTING_ADAPT_MS)) *
+                        (smoothedMagnitude - restingMagnitude);
+    restingMagnitude = constrain(restingMagnitude, RESTING_MIN, RESTING_MAX);
+  }
+
+  float movement = smoothedMagnitude - restingMagnitude;
+  if (counting) {
+    diagSamples++;
+    if (gap > diagLongestGap) diagLongestGap = gap;
+    if (movement > diagPeakMovement) diagPeakMovement = movement;
+  }
+  if (!counting) return;
 
   // A rep needs strong movement that lasts at least PEAK_HOLD_INTERVAL.
   // Short bumps and shakes reset the timer and are ignored.
-  if (!repStarted && smoothedMagnitude >= REP_THRESHOLD) {
+  if (!repStarted && movement >= REP_DELTA) {
     if (peakStartedAt == 0) peakStartedAt = now;
   } else if (!repStarted) {
     peakStartedAt = 0;
@@ -573,7 +676,7 @@ void sampleAccelerometer() {
       speechText = "Halfway done, " + userName + "!";
     }
   } else if (repStarted) {
-    if (smoothedMagnitude <= REST_THRESHOLD) {
+    if (movement <= REST_DELTA) {
       if (restStartedAt == 0) {
         restStartedAt = now;
       } else if (now - restStartedAt >= REST_HOLD_INTERVAL) {
@@ -663,9 +766,30 @@ String buildStateJson() {
   return body;
 }
 
+// Reads the sensors between slow Wi-Fi operations so reps are not missed
+// while the board is talking to the page.
+void serviceSensors() {
+  samplePulseSensor();
+  sampleAccelerometer();
+}
+
 // The UNO R4 WiFi sends every client.print() as a separate command to its
-// Wi-Fi module, and each one can take tens of milliseconds. Building the
-// whole response first and sending it in one write keeps the sensor loop fast.
+// Wi-Fi module, and the link to that module runs at 115200 baud (about
+// 11.5 bytes per millisecond). One large write blocks the loop for its whole
+// length: about 110 ms for a state reply and over a second for the page.
+// Sending fixed-size chunks with sensor reads in between keeps every pause
+// short while still avoiding many tiny writes.
+void writeChunked(WiFiClient &client, const uint8_t *data, size_t length) {
+  size_t sent = 0;
+  while (sent < length) {
+    size_t chunk = length - sent;
+    if (chunk > RESPONSE_CHUNK_BYTES) chunk = RESPONSE_CHUNK_BYTES;
+    if (client.write(data + sent, chunk) != chunk) return;
+    sent += chunk;
+    serviceSensors();
+  }
+}
+
 String responseHeaders(const char *status, const char *contentType, int contentLength) {
   String headers = "HTTP/1.1 ";
   headers += status;
@@ -683,7 +807,7 @@ String responseHeaders(const char *status, const char *contentType, int contentL
 void sendResponse(WiFiClient &client, const char *status, const char *contentType, const String &body) {
   String response = responseHeaders(status, contentType, body.length());
   response += body;
-  client.write((const uint8_t *)response.c_str(), response.length());
+  writeChunked(client, (const uint8_t *)response.c_str(), response.length());
 }
 
 void sendState(WiFiClient &client) {
@@ -1068,10 +1192,15 @@ void sendMainPage(WiFiClient &client) {
   size_t pageLength = strlen(MAIN_PAGE);
   String headers = responseHeaders("200 OK", "text/html; charset=utf-8", pageLength);
   client.write((const uint8_t *)headers.c_str(), headers.length());
-  client.write((const uint8_t *)MAIN_PAGE, pageLength);
+  writeChunked(client, (const uint8_t *)MAIN_PAGE, pageLength);
 }
 
 void handleWebClient() {
+  // Asking the Wi-Fi chip for a new connection takes a few milliseconds,
+  // so do it every 25 ms instead of on every loop pass.
+  if (millis() - lastServerPoll < SERVER_POLL_INTERVAL) return;
+  lastServerPoll = millis();
+
   WiFiClient client = server.available();
   if (!client) return;
 
@@ -1080,7 +1209,11 @@ void handleWebClient() {
   String requestLine = "";
   bool lineComplete = false;
 
-  while (client.connected() && millis() - started < 10 && !lineComplete) {
+  // The old 10 ms limit was shorter than two Wi-Fi chip round trips, so
+  // requests were often dropped and the page froze. Wait longer, but keep
+  // reading the sensors while waiting.
+  while (client.connected() && millis() - started < REQUEST_READ_TIMEOUT && !lineComplete) {
+    serviceSensors();
     while (client.available()) {
       char c = client.read();
       if (c == '\n') {
@@ -1240,8 +1373,15 @@ void refreshWiFiStatus() {
 }
 
 void maintainWiFi() {
+  unsigned long previousCheck = lastWiFiStatusCheck;
   refreshWiFiStatus();
+  bool justChecked = lastWiFiStatusCheck != previousCheck;
+
   if (wifiOnline) {
+    // WiFi.localIP() costs two Wi-Fi chip round trips. It used to run on
+    // every loop pass, which was the largest drain on sensor timing. Now it
+    // only runs with the once-per-second status check.
+    if (!justChecked && localServerStarted) return;
     IPAddress latestIP = WiFi.localIP();
     if (!localServerStarted || (latestIP != localIP && latestIP[0] != 0)) {
       localIP = latestIP;
@@ -1330,4 +1470,5 @@ void loop() {
   handleWebClient();
   samplePulseSensor();
   maintainWiFi();
+  printRepDiagnostics(millis());
 }
