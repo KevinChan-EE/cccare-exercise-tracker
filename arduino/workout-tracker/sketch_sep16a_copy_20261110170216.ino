@@ -62,34 +62,36 @@ unsigned long lastMpuConnectionCheck = 0;
 unsigned long lastMpuReconnectAttempt = 0;
 const unsigned long MPU_CONNECTION_CHECK_INTERVAL = 1000;
 const unsigned long MPU_RECONNECT_INTERVAL = 2000;
-// Rep thresholds are measured from the sensor's own resting reading instead
-// of assuming exactly 1.00 g. Cheap MPU modules often read 0.92-1.10 g at
-// rest, which made the old fixed 1.33 g / 1.13 g thresholds miss reps or
-// never rearm. With a perfect sensor these match the old thresholds.
-const float REP_DELTA = 0.33;                    // movement needed to count a rep (g)
-const float REST_DELTA = 0.13;                   // must settle below this before the next rep (g)
-const float SMOOTHING_MS = 100.0;                // movement smoothing time constant
-const float RESTING_ADAPT_MS = 5000.0;           // how quickly the resting reading is learned
-const float STILL_LIMIT = 0.02;                  // change below this means the sensor is still (g)
-const float RESTING_MIN = 0.85;
-const float RESTING_MAX = 1.20;
-const unsigned long MIN_REP_INTERVAL = 1500;     // fastest allowed rep
-const unsigned long PEAK_HOLD_INTERVAL = 100;    // movement must last this long
-const unsigned long REST_HOLD_INTERVAL = 500;    // stillness needed before next rep
+// Calibration offsets for this sensor module, added to each axis in g.
+// This module's Z axis reads about 0.46 g too high. Without correction the
+// resting reading swings from 0.54 g to 1.46 g as the wrist turns, so reps
+// are missed or never end. If you swap in a different sensor, lay it flat
+// and still, read the axes from the "[Reps]" Serial line, and set these so
+// X and Y read about 0.00 and Z reads about 1.00.
+const float X_OFFSET = 0.00;
+const float Y_OFFSET = 0.03;
+const float Z_OFFSET = -0.46;
+
+// Rep logic from the working group version: a rep starts when movement goes
+// above REP_THRESHOLD and is counted when it settles back below
+// REST_THRESHOLD.
+const float REP_THRESHOLD = 1.35;                // g
+const float REST_THRESHOLD = 1.10;               // g
+const float SMOOTHING_MS = 45.0;                 // about the same as the old 0.8/0.2 filter
+const unsigned long MIN_REP_INTERVAL = 600;      // fastest allowed rep
 const unsigned long EXERCISE_DONE_HOLD = 2500;   // show final rep before moving on
-const unsigned long ACCEL_SAMPLE_INTERVAL = 20;
+const unsigned long ACCEL_SAMPLE_INTERVAL = 10;
 
 bool repStarted = false;
-unsigned long restStartedAt = 0;
-unsigned long peakStartedAt = 0;
 unsigned long exerciseDoneAt = 0;
 unsigned long lastRepTime = 0;
 unsigned long lastAccelSample = 0;
 unsigned long lastMagnitudeAt = 0;
 int repsDone = 0;
 float smoothedMagnitude = 1.0;
-float restingMagnitude = 1.0;
-bool restingReady = false;
+float lastAxisX = 0;
+float lastAxisY = 0;
+float lastAxisZ = 0;
 
 // --- REP DIAGNOSTICS (Serial Monitor, 115200 baud) ---
 // Prints one line per second during a workout so you can see whether the
@@ -98,7 +100,8 @@ const bool REP_DEBUG = true;
 unsigned long diagStartedAt = 0;
 unsigned long diagSamples = 0;
 unsigned long diagLongestGap = 0;
-float diagPeakMovement = 0;
+float diagHigh = 0;
+float diagLow = 10;
 
 // --- WEB SERVER TIMING ---
 // Every Wi-Fi call on the UNO R4 is a blocking command to its separate
@@ -273,11 +276,9 @@ int calculatedAverageBPM() {
 
 void resetRepDetector() {
   repStarted = false;
-  restStartedAt = 0;
-  peakStartedAt = 0;
   exerciseDoneAt = 0;
   lastRepTime = millis();
-  smoothedMagnitude = restingMagnitude;
+  smoothedMagnitude = 1.0;
 }
 
 void startWorkout() {
@@ -495,9 +496,6 @@ bool initializeMpuSensor() {
     return false;
   }
 
-  // A reconnected sensor may be a different module, so learn its resting
-  // reading again from the first sample.
-  restingReady = false;
   resetRepDetector();
   Serial.print("MPU sensor connected at 0x");
   Serial.println(mpuAddress, HEX);
@@ -547,9 +545,12 @@ bool readAccelMagnitude(float &magnitude) {
   int16_t rawY = (Wire.read() << 8) | Wire.read();
   int16_t rawZ = (Wire.read() << 8) | Wire.read();
 
-  float gX = rawX / 16384.0;
-  float gY = rawY / 16384.0;
-  float gZ = rawZ / 16384.0;
+  float gX = (rawX / 16384.0) + X_OFFSET;
+  float gY = (rawY / 16384.0) + Y_OFFSET;
+  float gZ = (rawZ / 16384.0) + Z_OFFSET;
+  lastAxisX = gX;
+  lastAxisY = gY;
+  lastAxisZ = gZ;
   magnitude = sqrt((gX * gX) + (gY * gY) + (gZ * gZ));
   return true;
 }
@@ -563,28 +564,36 @@ void printRepDiagnostics(unsigned long now) {
     diagStartedAt = now;
     diagSamples = 0;
     diagLongestGap = 0;
-    diagPeakMovement = 0;
+    diagHigh = 0;
+    diagLow = 10;
     return;
   }
   if (now - diagStartedAt < 1000) return;
 
+  // Example: [Reps] samples/s=90 gap=30 ms high=1.52 g low=0.97 g x=0.01 y=-0.02 z=1.00 reps=3
+  // high must pass 1.35 and low must drop under 1.10 for a rep to count.
   Serial.print("[Reps] samples/s=");
   Serial.print(diagSamples * 1000UL / (now - diagStartedAt));
-  Serial.print(" longest gap=");
+  Serial.print(" gap=");
   Serial.print(diagLongestGap);
-  Serial.print(" ms resting=");
-  Serial.print(restingMagnitude, 3);
-  Serial.print(" g peak movement=");
-  Serial.print(diagPeakMovement, 3);
-  Serial.print(" g (needs ");
-  Serial.print(REP_DELTA, 2);
-  Serial.print(") reps=");
+  Serial.print(" ms high=");
+  Serial.print(diagHigh, 2);
+  Serial.print(" g low=");
+  Serial.print(diagLow, 2);
+  Serial.print(" g x=");
+  Serial.print(lastAxisX, 2);
+  Serial.print(" y=");
+  Serial.print(lastAxisY, 2);
+  Serial.print(" z=");
+  Serial.print(lastAxisZ, 2);
+  Serial.print(" reps=");
   Serial.println(repsDone);
 
   diagStartedAt = now;
   diagSamples = 0;
   diagLongestGap = 0;
-  diagPeakMovement = 0;
+  diagHigh = 0;
+  diagLow = 10;
 }
 
 void sampleAccelerometer() {
@@ -602,71 +611,36 @@ void sampleAccelerometer() {
     return;
   }
 
-  if (!mpuConnected) return;
+  if (!counting || !mpuConnected) return;
   if (now - lastAccelSample < ACCEL_SAMPLE_INTERVAL) return;
   unsigned long gap = now - lastAccelSample;
   lastAccelSample = now;
 
-  // The sensor is also read before Start so it can learn its resting
-  // reading while the patient gets ready. Reps are only counted when active.
   float magnitude;
   if (!readAccelMagnitude(magnitude)) return;
-
-  if (!restingReady) {
-    restingMagnitude = constrain(magnitude, RESTING_MIN, RESTING_MAX);
-    smoothedMagnitude = restingMagnitude;
-    lastMagnitudeAt = now;
-    restingReady = true;
-    return;
-  }
 
   // Time-based smoothing behaves the same whether the loop is fast or slow.
   float dt = now - lastMagnitudeAt;
   if (dt > 200) dt = 200;
   lastMagnitudeAt = now;
-  float change = magnitude - smoothedMagnitude;
-  smoothedMagnitude += (1.0 - expf(-dt / SMOOTHING_MS)) * change;
+  smoothedMagnitude += (1.0 - expf(-dt / SMOOTHING_MS)) * (magnitude - smoothedMagnitude);
 
-  // Learn the resting reading only while the sensor is still and no rep
-  // is in progress.
-  if (!repStarted && peakStartedAt == 0 && fabsf(change) < STILL_LIMIT) {
-    restingMagnitude += (1.0 - expf(-dt / RESTING_ADAPT_MS)) *
-                        (smoothedMagnitude - restingMagnitude);
-    restingMagnitude = constrain(restingMagnitude, RESTING_MIN, RESTING_MAX);
-  }
+  diagSamples++;
+  if (gap > diagLongestGap && gap < 1000) diagLongestGap = gap;
+  if (smoothedMagnitude > diagHigh) diagHigh = smoothedMagnitude;
+  if (smoothedMagnitude < diagLow) diagLow = smoothedMagnitude;
 
-  float movement = smoothedMagnitude - restingMagnitude;
-  if (counting) {
-    diagSamples++;
-    if (gap > diagLongestGap) diagLongestGap = gap;
-    if (movement > diagPeakMovement) diagPeakMovement = movement;
-  }
-  if (!counting) return;
-
-  // A rep needs strong movement that lasts at least PEAK_HOLD_INTERVAL.
-  // Short bumps and shakes reset the timer and are ignored.
-  if (!repStarted && movement >= REP_DELTA) {
-    if (peakStartedAt == 0) peakStartedAt = now;
-  } else if (!repStarted) {
-    peakStartedAt = 0;
-  }
-
-  // Count once, then stay locked through the downward movement.
-  // Rearm only after the hand has been still for REST_HOLD_INTERVAL.
-  if (!repStarted &&
-      peakStartedAt != 0 &&
-      now - peakStartedAt >= PEAK_HOLD_INTERVAL &&
-      now - lastRepTime >= MIN_REP_INTERVAL) {
+  if (!repStarted && smoothedMagnitude > REP_THRESHOLD &&
+      now - lastRepTime > MIN_REP_INTERVAL) {
     repStarted = true;
-    peakStartedAt = 0;
-    restStartedAt = 0;
+  } else if (repStarted && smoothedMagnitude < REST_THRESHOLD) {
+    repStarted = false;
     repsDone++;
     if (repsDone > targetReps[currentRoutine]) repsDone = targetReps[currentRoutine];
-
     lastRepTime = now;
     stateRevision++;
 
-    Serial.print("Rep counted at movement peak: ");
+    Serial.print("Rep counted: ");
     Serial.println(repsDone);
 
     int repsLeft = targetReps[currentRoutine] - repsDone;
@@ -675,19 +649,7 @@ void sampleAccelerometer() {
     } else if (repsDone == targetReps[currentRoutine] / 2) {
       speechText = "Halfway done, " + userName + "!";
     }
-  } else if (repStarted) {
-    if (movement <= REST_DELTA) {
-      if (restStartedAt == 0) {
-        restStartedAt = now;
-      } else if (now - restStartedAt >= REST_HOLD_INTERVAL) {
-        repStarted = false;
-        restStartedAt = 0;
-      }
-    } else {
-      restStartedAt = 0;
-    }
   }
-
 }
 
 void advanceAfterCompletedExercise() {
