@@ -74,6 +74,21 @@ class ApiError extends Error {
   }
 }
 
+interface StaffUserRow {
+  id: string;
+  username: string;
+  display_name: string;
+  password_hash: string;
+  password_salt: string;
+  password_iterations: number;
+}
+
+interface StaffSessionRow {
+  id: string;
+  username: string;
+  display_name: string;
+}
+
 const responseHeaders = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers": "Content-Type",
@@ -81,11 +96,157 @@ const responseHeaders = {
   "Cache-Control": "no-store",
 };
 
-function json(data: unknown, status = 200): Response {
-  return Response.json(data, {
-    status,
-    headers: responseHeaders,
+const STAFF_COOKIE = "cccare_staff";
+const STAFF_SESSION_SECONDS = 12 * 60 * 60;
+// Cloudflare Workers caps PBKDF2 at 100,000 iterations.
+const PBKDF2_ITERATIONS = 100_000;
+// Used when a username does not exist so the response time does not reveal it.
+const DUMMY_SALT = "00000000000000000000000000000000";
+
+function json(data: unknown, status = 200, extraHeaders: HeadersInit = {}): Response {
+  const headers = new Headers(responseHeaders);
+  new Headers(extraHeaders).forEach((value, key) => headers.set(key, value));
+  return Response.json(data, { status, headers });
+}
+
+function toHex(buffer: ArrayBuffer | Uint8Array): string {
+  const bytes = buffer instanceof Uint8Array ? buffer : new Uint8Array(buffer);
+  return [...bytes].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+function fromHex(hex: string): Uint8Array {
+  const bytes = new Uint8Array(hex.length / 2);
+  for (let index = 0; index < bytes.length; index += 1) {
+    bytes[index] = parseInt(hex.slice(index * 2, index * 2 + 2), 16);
+  }
+  return bytes;
+}
+
+async function hashPassword(
+  password: string,
+  saltHex: string,
+  iterations: number,
+): Promise<string> {
+  const key = await crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(password),
+    "PBKDF2",
+    false,
+    ["deriveBits"],
+  );
+  const bits = await crypto.subtle.deriveBits(
+    { name: "PBKDF2", hash: "SHA-256", salt: fromHex(saltHex), iterations },
+    key,
+    256,
+  );
+  return toHex(bits);
+}
+
+async function sha256Hex(value: string): Promise<string> {
+  return toHex(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value)));
+}
+
+function safeEqual(a: string, b: string): boolean {
+  const left = new TextEncoder().encode(a);
+  const right = new TextEncoder().encode(b);
+  if (left.byteLength !== right.byteLength) return false;
+  return crypto.subtle.timingSafeEqual(left, right);
+}
+
+function readCookie(request: Request, name: string): string | null {
+  const header = request.headers.get("cookie");
+  if (!header) return null;
+  for (const part of header.split(";")) {
+    const [key, ...rest] = part.trim().split("=");
+    if (key === name) return rest.join("=") || null;
+  }
+  return null;
+}
+
+function staffCookie(request: Request, token: string, maxAge: number): string {
+  const secure = new URL(request.url).protocol === "https:" ? "; Secure" : "";
+  return `${STAFF_COOKIE}=${token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${maxAge}${secure}`;
+}
+
+async function requireStaff(request: Request, env: Env): Promise<StaffSessionRow> {
+  const token = readCookie(request, STAFF_COOKIE);
+  if (!token || !/^[0-9a-f]{64}$/.test(token)) {
+    throw new ApiError(401, "Please sign in to continue.");
+  }
+
+  const staff = await env.DB.prepare(
+    `SELECT su.id, su.username, su.display_name
+       FROM staff_sessions ss
+       JOIN staff_users su ON su.id = ss.staff_user_id
+      WHERE ss.token_hash = ? AND ss.expires_at > ?`,
+  )
+    .bind(await sha256Hex(token), new Date().toISOString())
+    .first<StaffSessionRow>();
+
+  if (!staff) {
+    throw new ApiError(401, "Your session has expired. Please sign in again.");
+  }
+  return staff;
+}
+
+function mapStaff(staff: StaffSessionRow) {
+  return { id: staff.id, username: staff.username, displayName: staff.display_name };
+}
+
+async function login(request: Request, env: Env): Promise<Response> {
+  const body = await readBody(request);
+  const username = requiredString(body, "username", 80);
+  const password = body.password;
+  if (typeof password !== "string" || password.length === 0 || password.length > 200) {
+    throw new ApiError(400, "password must be a non-empty string.");
+  }
+
+  const user = await env.DB.prepare(
+    `SELECT id, username, display_name, password_hash, password_salt, password_iterations
+       FROM staff_users
+      WHERE username = ?`,
+  )
+    .bind(username)
+    .first<StaffUserRow>();
+
+  const candidate = await hashPassword(
+    password,
+    user?.password_salt ?? DUMMY_SALT,
+    user?.password_iterations ?? PBKDF2_ITERATIONS,
+  );
+  if (!user || !safeEqual(candidate, user.password_hash)) {
+    throw new ApiError(401, "Incorrect username or password.");
+  }
+
+  const token = toHex(crypto.getRandomValues(new Uint8Array(32)));
+  const now = new Date();
+  const expiresAt = new Date(now.getTime() + STAFF_SESSION_SECONDS * 1_000);
+
+  await env.DB.batch([
+    env.DB
+      .prepare("DELETE FROM staff_sessions WHERE expires_at <= ?")
+      .bind(now.toISOString()),
+    env.DB
+      .prepare(
+        `INSERT INTO staff_sessions (token_hash, staff_user_id, created_at, expires_at)
+         VALUES (?, ?, ?, ?)`,
+      )
+      .bind(await sha256Hex(token), user.id, now.toISOString(), expiresAt.toISOString()),
+  ]);
+
+  return json({ staff: mapStaff(user) }, 200, {
+    "Set-Cookie": staffCookie(request, token, STAFF_SESSION_SECONDS),
   });
+}
+
+async function logout(request: Request, env: Env): Promise<Response> {
+  const token = readCookie(request, STAFF_COOKIE);
+  if (token) {
+    await env.DB.prepare("DELETE FROM staff_sessions WHERE token_hash = ?")
+      .bind(await sha256Hex(token))
+      .run();
+  }
+  return json({ ok: true }, 200, { "Set-Cookie": staffCookie(request, "", 0) });
 }
 
 function emptyResponse(status = 204): Response {
@@ -628,6 +789,32 @@ async function completeWorkout(request: Request, env: Env): Promise<Response> {
   return json({ workout: await getSession(env, sessionId) });
 }
 
+async function deleteWorkout(env: Env, sessionId: string): Promise<Response> {
+  const existing = await env.DB.prepare("SELECT id FROM workout_sessions WHERE id = ?")
+    .bind(sessionId)
+    .first<{ id: string }>();
+  if (!existing) {
+    throw new ApiError(404, "Workout was not found.");
+  }
+
+  await env.DB.batch([
+    // Detach the tracker's live card so the foreign key does not block the delete.
+    env.DB
+      .prepare(
+        `UPDATE live_status
+            SET workout_session_id = NULL, state = 'ready', exercise_index = NULL,
+                exercise_name = NULL, current_reps = 0, target_reps = 0, bpm = NULL,
+                elapsed_seconds = 0, message = ''
+          WHERE workout_session_id = ?`,
+      )
+      .bind(sessionId),
+    env.DB.prepare("DELETE FROM exercise_results WHERE workout_session_id = ?").bind(sessionId),
+    env.DB.prepare("DELETE FROM workout_sessions WHERE id = ?").bind(sessionId),
+  ]);
+
+  return json({ ok: true, deletedId: sessionId });
+}
+
 async function routeApi(request: Request, env: Env): Promise<Response> {
   const url = new URL(request.url);
   const { pathname } = url;
@@ -638,12 +825,30 @@ async function routeApi(request: Request, env: Env): Promise<Response> {
   if (request.method === "GET" && pathname === "/api/health") {
     return health(env);
   }
+
+  // Staff sign-in.
+  if (request.method === "POST" && pathname === "/api/v1/auth/login") {
+    return login(request, env);
+  }
+  if (request.method === "POST" && pathname === "/api/v1/auth/logout") {
+    return logout(request, env);
+  }
+  if (request.method === "GET" && pathname === "/api/v1/auth/me") {
+    return json({ staff: mapStaff(await requireStaff(request, env)) });
+  }
+
+  // Staff-only dashboard data.
   if (request.method === "GET" && pathname === "/api/v1/dashboard") {
+    await requireStaff(request, env);
     return dashboard(env);
   }
   if (request.method === "GET" && pathname === "/api/v1/workouts") {
+    await requireStaff(request, env);
     return listWorkouts(request, env);
   }
+
+  // Tracker endpoints used by the Arduino bridge. These stay open so the
+  // existing bridge and devices keep working without a staff login.
   if (request.method === "POST" && pathname === "/api/v1/workouts/start") {
     return startWorkout(request, env);
   }
@@ -656,7 +861,12 @@ async function routeApi(request: Request, env: Env): Promise<Response> {
 
   const detailMatch = pathname.match(/^\/api\/v1\/workouts\/([^/]+)$/);
   if (request.method === "GET" && detailMatch) {
+    await requireStaff(request, env);
     return json({ workout: await getSession(env, decodeURIComponent(detailMatch[1])) });
+  }
+  if (request.method === "DELETE" && detailMatch) {
+    await requireStaff(request, env);
+    return deleteWorkout(env, decodeURIComponent(detailMatch[1]));
   }
 
   throw new ApiError(404, "API endpoint was not found.");

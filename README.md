@@ -1,6 +1,6 @@
 # CCCARE Exercise Tracker
 
-A public school-project prototype for viewing live exercise tracker data and saved workout history. The project can be built and demonstrated without physical hardware by using its included Arduino simulator.
+A school-project prototype that lets CCCARE staff sign in and view live exercise tracker data and saved patient workout history.
 
 ## Included features
 
@@ -8,21 +8,21 @@ A public school-project prototype for viewing live exercise tracker data and sav
 - Current exercise, reps, estimated BPM, timer, and encouragement message
 - Daily totals for workouts and reps
 - Saved workout history and exercise-level details
-- Interactive manual simulator
-- Automatic full-workout demonstration
+- Staff login screen (username and password)
+- Staff can delete a patient's workout session from history or the workout details window
 - JSON API ready for a direct Arduino connection or a laptop bridge
 - Cloudflare D1 SQL database
 - Responsive phone, tablet, and desktop interface
 
-There is intentionally no login or device authentication in this demonstration version.
+The dashboard and history require a staff login. The tracker endpoints used by the Arduino bridge (`start`, `update`, `complete`) do not, so the existing bridge keeps working unchanged.
 
 ## Architecture
 
 ```text
-Simulator ───────┐
-Arduino HTTPS ───┼──▶ Cloudflare Worker API ──▶ D1 database
-Laptop bridge ───┘             │
-                               └──▶ Public dashboard
+Arduino HTTPS ───┐
+Laptop bridge ───┴──▶ Cloudflare Worker API ──▶ D1 database
+                               │
+                               └──▶ Staff dashboard (login required)
 ```
 
 All future data sources use the same API, so connecting the Arduino will not require redesigning the website.
@@ -34,12 +34,15 @@ cccare-exercise-tracker/
 ├── bridge/
 │   └── arduino-bridge.mjs   Existing-sketch Arduino-to-API bridge
 ├── migrations/
-│   └── 0001_initial.sql    D1 database tables and indexes
+│   ├── 0001_initial.sql    D1 database tables and indexes
+│   └── 0002_staff_auth.sql Staff accounts and login sessions
 ├── public/
 │   ├── api.js              Browser API client
-│   ├── app.js              Dashboard, history, and simulator behavior
+│   ├── app.js              Login, dashboard, and history behavior
 │   ├── index.html          Website structure
 │   └── styles.css          Responsive interface
+├── scripts/
+│   └── staff-account.mjs   Create a staff login or reset its password
 ├── src/
 │   └── index.ts            Cloudflare Worker API
 ├── package.json
@@ -54,21 +57,31 @@ You only need Node.js 20 or newer. A Cloudflare account is not needed for local 
 ```bash
 npm install
 npm run db:migrate:local
+npm run staff:add -- --username nurse.kim --name "Nurse Kim"
 npm run dev
 ```
 
-Wrangler prints a local address, normally `http://localhost:8787`. Open that address in a browser.
+`staff:add` asks for the new staff member's password twice (at least 8 characters).
 
-### Demonstrate a workout
+Wrangler prints a local address, normally `http://localhost:8787`. Open that address in a browser and sign in with the staff account.
 
-1. Open **Simulator**.
-2. Keep the sample participant and device values or enter your own.
-3. Select **Run automatic demo**.
-4. Watch the dashboard update as reps are generated.
-5. Open **History** after the workout finishes.
-6. Select the arrow on the workout row to view all exercise results.
+### Staff accounts
 
-You can instead select **Start manually**, adjust the BPM slider, and use **Add rep**, **Skip exercise**, or **Finish early**.
+| Task | Command |
+| --- | --- |
+| Add a staff login (local) | `npm run staff:add -- --username nurse.kim --name "Nurse Kim"` |
+| Add a staff login (cloud) | `npm run staff:add -- --username nurse.kim --name "Nurse Kim" --remote` |
+| Reset a password | Run the same command again with the same username. This also signs that account out everywhere. |
+
+Usernames can contain letters, numbers, dots, dashes, and underscores, and are not case-sensitive. A login lasts 12 hours. **Sign out** in the top bar ends it immediately.
+
+### Delete a patient session
+
+1. Open **History**.
+2. Select the red trash button on the session row, or open the session with the arrow and select **Delete session**.
+3. Confirm the prompt.
+
+Deleting a session permanently removes it and its exercise results. It cannot be undone.
 
 ## Connect the existing Arduino without changing its sketch
 
@@ -181,10 +194,11 @@ Cloudflare prints a database ID. In `wrangler.jsonc`, replace:
 
 with the real ID.
 
-### 3. Apply the schema
+### 3. Apply the schema and add a staff login
 
 ```bash
 npm run db:migrate:remote
+npm run staff:add -- --username nurse.kim --name "Nurse Kim" --remote
 ```
 
 ### 4. Deploy the website and API
@@ -203,7 +217,7 @@ The website, API, and database fit comfortably within Cloudflare's free tiers fo
 
 ## API
 
-All request bodies use JSON. The prototype allows requests from any source so it can accept the website simulator, a laptop bridge, or an Arduino.
+All request bodies use JSON. Endpoints marked **staff** need the session cookie set by `POST /api/v1/auth/login` and return `401` without it. The tracker endpoints accept requests from any source so the laptop bridge or an Arduino can post data.
 
 ### Check the service
 
@@ -211,18 +225,34 @@ All request bodies use JSON. The prototype allows requests from any source so it
 GET /api/health
 ```
 
-### Read the dashboard
+### Staff sign-in
+
+```http
+POST /api/v1/auth/login     {"username": "...", "password": "..."}
+POST /api/v1/auth/logout
+GET  /api/v1/auth/me
+```
+
+### Read the dashboard (staff)
 
 ```http
 GET /api/v1/dashboard
 ```
 
-### Read workout history
+### Read workout history (staff)
 
 ```http
 GET /api/v1/workouts
 GET /api/v1/workouts/{sessionId}
 ```
+
+### Delete a workout session (staff)
+
+```http
+DELETE /api/v1/workouts/{sessionId}
+```
+
+Removes the session and its exercise results. If a tracker card is showing that session, the card returns to the ready state.
 
 ### Start a workout
 
@@ -339,7 +369,7 @@ actualReps history       exercises
 
 ### Method 3: Another application
 
-A phone app, Raspberry Pi, or another simulator can use the same endpoints. No website changes are required.
+A phone app, Raspberry Pi, or a test script can use the same endpoints. No website changes are required.
 
 ## Development commands
 
@@ -349,13 +379,15 @@ npm run db:migrate:local   # Apply migrations to local D1
 npm run db:migrate:remote  # Apply migrations to cloud D1
 npm run dev                # Start local Wrangler development
 npm run bridge             # Forward the existing Arduino /data output
+npm run staff:add          # Create a staff login or reset its password
 npm run deploy             # Deploy to Cloudflare
 ```
 
 ## Prototype limitations
 
-- Anyone who knows the public URL can view or submit demonstration data.
-- The simulator stores its current controls in that browser's local storage.
+- Tracker endpoints are open, so anyone who knows the URL can submit workout data. Only signed-in staff can view or delete it.
+- Login attempts are not rate-limited.
+- Staff accounts are managed from the command line. There is no in-app account management.
 - A tracker is shown as online when it has updated within the last 30 seconds.
 - Estimated heart-rate values are demonstration data and are not clinical measurements.
 - Physical Arduino networking still needs to be verified when the board is available.

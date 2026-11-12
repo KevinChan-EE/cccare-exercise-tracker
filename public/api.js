@@ -1,5 +1,7 @@
 const API_ROOT = "/api/v1";
 
+export class UnauthorizedError extends Error {}
+
 async function request(path, options = {}) {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 8000);
@@ -7,6 +9,7 @@ async function request(path, options = {}) {
   try {
     const response = await fetch(`${API_ROOT}${path}`, {
       ...options,
+      credentials: "same-origin",
       signal: controller.signal,
       headers: {
         "Content-Type": "application/json",
@@ -15,6 +18,9 @@ async function request(path, options = {}) {
     });
 
     const data = await response.json().catch(() => ({}));
+    if (response.status === 401) {
+      throw new UnauthorizedError(data.error || "Please sign in to continue.");
+    }
     if (!response.ok) {
       throw new Error(data.error || `Request failed with status ${response.status}.`);
     }
@@ -30,6 +36,21 @@ async function request(path, options = {}) {
 }
 
 export const api = {
+  login(username, password) {
+    return request("/auth/login", {
+      method: "POST",
+      body: JSON.stringify({ username, password }),
+    });
+  },
+
+  logout() {
+    return request("/auth/logout", { method: "POST" });
+  },
+
+  getCurrentStaff() {
+    return request("/auth/me", { method: "GET" });
+  },
+
   getDashboard() {
     return request("/dashboard", { method: "GET" });
   },
@@ -42,24 +63,7 @@ export const api = {
     return request(`/workouts/${encodeURIComponent(id)}`, { method: "GET" });
   },
 
-  startWorkout(payload) {
-    return request("/workouts/start", {
-      method: "POST",
-      body: JSON.stringify(payload),
-    });
-  },
-
-  updateWorkout(payload) {
-    return request("/workouts/update", {
-      method: "POST",
-      body: JSON.stringify(payload),
-    });
-  },
-
-  completeWorkout(payload) {
-    return request("/workouts/complete", {
-      method: "POST",
-      body: JSON.stringify(payload),
-    });
+  deleteWorkout(id) {
+    return request(`/workouts/${encodeURIComponent(id)}`, { method: "DELETE" });
   },
 };
