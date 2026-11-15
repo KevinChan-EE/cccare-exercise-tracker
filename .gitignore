@@ -10,3 +10,6 @@ dist/
 .agents/
 .claude/
 agent/
+
+# Wi-Fi credentials for the Arduino sketches
+arduino/**/secrets.h

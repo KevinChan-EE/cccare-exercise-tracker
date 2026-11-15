@@ -6,9 +6,9 @@
 #include <WiFiS3.h>
 #include <math.h>
 
-// Configure hotspot credentials locally before flashing. Do not commit secrets.
-char ssid[] = "Kevin Laptop";
-char pass[] = "kevinlaptop";
+// Wi-Fi credentials are in secrets.h, which is not committed to git.
+// Copy secrets.example.h to secrets.h and enter your network name and password.
+#include "secrets.h"
 String userName = "Test Patient";
 
 // ============================================================
