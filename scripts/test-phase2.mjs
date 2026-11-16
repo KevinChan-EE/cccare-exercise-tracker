@@ -292,6 +292,19 @@ async function main() {
       query(`SELECT status FROM workout_sessions WHERE id = ${sql(arduino.sessionId)}`).find((row) => row.status !== "active"));
     check("the ended workout is saved as ended early", saved?.status === "ended_early", JSON.stringify(saved));
 
+    // The board resets mid-workout: it reports Ready with no session.
+    const restartRow = await finishedCommand(await queue("start"));
+    const resetSession = arduino.sessionId;
+    const resetActive = await waitFor("active", () =>
+      query(`SELECT status FROM workout_sessions WHERE id = ${sql(resetSession)}`).find((row) => row.status === "active"));
+    check("a second workout starts", restartRow?.status === "done" && Boolean(resetActive), JSON.stringify(restartRow));
+    Object.assign(arduino, { state: "ready", sessionId: "", startedAt: 0 });
+    const closed = await waitFor("closed", () =>
+      query(`SELECT status FROM workout_sessions WHERE id = ${sql(resetSession)}`).find((row) => row.status !== "active"));
+    check("a board reset closes the open workout as ended early", closed?.status === "ended_early", JSON.stringify(closed));
+    const liveAfterReset = query(`SELECT state FROM live_status WHERE device_id = ${sql(TRACKER)}`)[0];
+    check("the patient can start again after a board reset", liveAfterReset?.state !== "active", JSON.stringify(liveAfterReset));
+
     // Arduino offline: commands wait in the queue instead of failing.
     await new Promise((resolve) => server.close(resolve));
     server.closeAllConnections?.();

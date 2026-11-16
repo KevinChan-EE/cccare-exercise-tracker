@@ -507,6 +507,12 @@ async function runBridge(config) {
       clearError("arduino", "[Arduino] Connection restored.");
 
       if (data.workoutState === 0) {
+        // Ready with a workout still open means the board reset mid-workout.
+        // Close it, or the website keeps showing it active and blocks Start.
+        if (tracking.sessionId) {
+          await completeCloudWorkout(config, tracking, { ...data, endedEarly: true, averageBpm: null, elapsedSeconds: 0 });
+          console.log("[Arduino] Board went back to Ready during a workout (it may have restarted).");
+        }
         if (previousArduinoState !== 0) {
           console.log("[Arduino] Ready. Start the workout from the patient page or the Arduino page.");
         }
