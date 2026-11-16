@@ -91,7 +91,20 @@ Patients sign in at `/patient` (for example `http://localhost:8787/patient`) wit
 - **Tracker offline** when the bridge has not checked in for 20 seconds, either because it is stopped or because it cannot reach the Arduino. The buttons are switched off while offline.
 - Their past workouts, with each exercise's reps. History covers every workout on their tracker from the time it was assigned to them.
 
-Patient accounts and tracker assignments are created from the command line in Phase 4 of `docs/patient-login-plan.md`. Until then, `npm run test:phase3` creates two local test patients, `phase3.alice` (password `phase3-alice-password`) and `phase3.bob`.
+### Patient accounts
+
+Staff create patient logins and assign trackers from the command line. Add `--remote` to any of these for the Cloudflare database.
+
+| Task | Command |
+| --- | --- |
+| Add a patient with a tracker | `npm run patient:add -- --username jane.doe --name "Jane Doe" --device-id arduino-uno-r4-1` |
+| Reset a password | Run the same command again with the same username. This also signs the patient out everywhere. |
+| Assign another tracker | `npm run patient:add -- --username jane.doe --device-id arduino-uno-r4-2 --no-password` |
+| Remove a tracker | `npm run patient:add -- --username jane.doe --unassign arduino-uno-r4-1 --no-password` |
+| Rename without changing the password | `npm run patient:add -- --username jane.doe --name "Jane Smith" --no-password` |
+| List patients and their trackers | `npm run patient:add -- --list` |
+
+`patient:add` asks for the password twice (at least 8 characters). A tracker needs a device secret from `npm run device:add` before it can be assigned. A patient's history starts from the time the tracker was assigned to them.
 
 ## Connect the existing Arduino without changing its sketch
 
@@ -384,9 +397,19 @@ Use `"status": "ended_early"` for an incomplete workout. Individual exercise sta
 
 ## Connecting the Arduino later
 
-### Method 1: Direct internet connection
+### Method 1: Direct internet connection (Phase 5, not yet tested on the board)
 
-Change the UNO R4 WiFi from access-point mode to Wi-Fi client mode. It sends the start, update, and complete JSON requests directly to the public Worker URL using `WiFiSSLClient`.
+The `arduino/Arduino_Code_Nov_15_Cloud` sketch talks to the Cloudflare website itself over HTTPS, so no laptop is needed. Every 2 seconds it fetches the patient's Start, Skip and End commands, which also keeps the patient page showing it online. It sends a live update every 2 seconds during a workout, and saves each workout when it starts and finishes.
+
+1. Deploy the website with Phases 1 to 4 and apply the migrations to the cloud database. The direct connection only works with the deployed site, not with `npm run dev`.
+2. Create the tracker's cloud secret: `npm run device:add -- --device-id arduino-uno-r4-1 --remote`
+3. Paste the 64 characters it prints into `DEVICE_SECRET` in `arduino/Arduino_Code_Nov_15_Cloud/secrets.h`. That file is ignored by git. `secrets.example.h` shows the format.
+4. Upload the sketch. The Serial Monitor prints `[Cloud] Connected to the website`, and the OLED shows `Cloud: Connected`.
+5. Do not run the laptop bridge at the same time.
+
+If `DEVICE_SECRET` is left as the placeholder, the sketch turns the direct connection off, the OLED shows `Cloud: bridge mode`, and the laptop bridge works with it as before.
+
+**Check sensor timing before relying on it.** Opening a secure connection takes 1 to 3 seconds on the UNO R4 WiFi, and the board cannot read its sensors during that time. The sketch keeps one connection open, reads the sensors while it waits for replies, and re-opens a dropped connection at most every 20 seconds during a workout. Still, compare reps and BPM against the bridge sketch before using it with patients. If reps are missed, use the bridge sketch.
 
 ### Method 2: Laptop bridge with the current sketch
 
@@ -425,10 +448,12 @@ npm run db:migrate:remote  # Apply migrations to cloud D1
 npm run dev                # Start local Wrangler development
 npm run bridge             # Forward the existing Arduino /data output
 npm run staff:add          # Create a staff login or reset its password
+npm run patient:add        # Create a patient login, reset it, or assign trackers
 npm run device:add         # Create or replace a tracker's device secret
 npm run test:phase1        # Local tests: device secret and command queue
 npm run test:phase2        # Local tests: bridge with a fake Arduino
 npm run test:phase3        # Local tests: patient page routes
+npm run test:phase4        # Local tests: patient:add
 npm run deploy             # Deploy to Cloudflare
 ```
 

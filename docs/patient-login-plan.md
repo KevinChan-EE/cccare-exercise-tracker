@@ -1,6 +1,6 @@
 # Patient Login Site Plan
 
-As of 2026-11-15. Plan only: no code has been written for this yet.
+As of 2026-11-15. Status: Phases 1 to 5 are built on the `feature/patient-phase-1` branch and pass their local tests (`npm run test:phase1` to `test:phase4`). Nothing is deployed yet. Phase 0 (cloud migrations) and the hardware checks below are still to do, and Phase 5 has only been compiled, not run on the board.
 
 ## Summary
 
