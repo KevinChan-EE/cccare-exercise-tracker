@@ -288,7 +288,6 @@ function renderTrackers(trackers, serverTime) {
 
 async function sendCommand(button) {
   const { command, deviceId } = button.dataset;
-  if (command === "end" && !window.confirm("End your workout now?")) return;
 
   state.sending.add(deviceId);
   button.disabled = true;
