@@ -193,6 +193,21 @@ async function main() {
   status = await call("GET", "/api/v1/patient/status", { cookie: cookieA });
   check("tracker shows offline when the bridge stops checking in", status.data.trackers?.[0]?.online === false);
 
+  // A tracker that restarted mid-workout reports Ready, and the open workout is closed.
+  const openId = `phase3-open-${Date.now()}`;
+  await call("POST", "/api/v1/workouts/start", { secret: a.secret,
+    body: { deviceId: a.tracker, deviceName: "Alice's Tracker", participantName: a.name, sessionId: openId } });
+  await call("GET", `/api/v1/device/commands?deviceId=${a.tracker}&state=active`, { secret: a.secret });
+  status = await call("GET", "/api/v1/patient/status", { cookie: cookieA });
+  check("a tracker reporting Active keeps its workout open", status.data.trackers?.[0]?.live?.state === "active",
+    JSON.stringify(status.data.trackers?.[0]?.live));
+  await call("GET", `/api/v1/device/commands?deviceId=${a.tracker}&state=ready`, { secret: a.secret });
+  status = await call("GET", "/api/v1/patient/status", { cookie: cookieA });
+  check("a tracker reporting Ready closes a workout it lost", status.data.trackers?.[0]?.live?.state === "ready",
+    JSON.stringify(status.data.trackers?.[0]?.live));
+  check("another patient's tracker is not affected",
+    (await call("GET", "/api/v1/patient/status", { cookie: cookieB })).data.trackers?.[0]?.deviceId === b.tracker);
+
   // Staff data stays staff-only.
   check("a patient cannot open the staff history", (await call("GET", "/api/v1/workouts", { cookie: cookieA })).status === 401);
   check("a patient cannot open a staff workout page",
