@@ -25,6 +25,7 @@ const char DEVICE_NAME[] = "Wearable Tracker 01";
 const char CLOUD_HOST[] = "cccare-exercise-tracker.cccare-project.workers.dev";
 const unsigned long CLOUD_POLL_INTERVAL = 2000;      // fetch commands (also the "online" check-in)
 const unsigned long CLOUD_UPDATE_INTERVAL = 2000;    // live update during a workout
+const unsigned long CLOUD_CHANGE_MIN_INTERVAL = 500; // a new rep or exercise is sent this soon
 const unsigned long CLOUD_RESPONSE_TIMEOUT = 5000;
 const unsigned long CLOUD_RETRY_MIN = 2000;
 const unsigned long CLOUD_RETRY_MAX = 30000;
@@ -41,6 +42,7 @@ String cloudSessionId = "";
 bool cloudStarted = false;
 bool cloudCompleted = false;
 unsigned long cloudSequence = 0;
+unsigned long lastSentRevision = 0;
 unsigned long lastCloudPoll = 0;
 unsigned long lastCloudUpdate = 0;
 unsigned long lastCloudConnectAttempt = 0;
@@ -1562,6 +1564,7 @@ bool cloudSendUpdate() {
   int routine = safeRoutineIndex();
   String message = speechText.length() ? speechText.substring(0, 150) : String("Workout in progress");
   cloudSequence++;
+  lastSentRevision = stateRevision;
   String body = "{\"deviceId\":\"" + jsonEscape(DEVICE_ID) + "\",\"sessionId\":\"" + jsonEscape(cloudSessionId) +
                 "\",\"exerciseIndex\":" + String(routine) + ",\"exerciseName\":\"" + jsonEscape(exerciseNames[routine]) +
                 "\",\"currentReps\":" + String(repsDone) + ",\"targetReps\":" + String(targetReps[routine]) +
@@ -1631,7 +1634,8 @@ void cloudPollCommands() {
 }
 
 // Does at most one cloud job per call, in this order: save a new workout,
-// save a finished one, fetch commands, send a live update.
+// save a finished one, send a new rep or exercise, fetch commands, send the
+// regular live update.
 void cloudTick() {
   if (!cloudEnabled || !wifiOnline) return;
   unsigned long now = millis();
@@ -1649,6 +1653,10 @@ void cloudTick() {
     if (cloudStarted) lastCloudUpdate = 0;
   } else if (workoutState == 2 && cloudStarted && !cloudCompleted) {
     cloudCompleted = cloudCompleteWorkout();
+  } else if (workoutState == 1 && cloudStarted && stateRevision != lastSentRevision &&
+             now - lastCloudUpdate >= CLOUD_CHANGE_MIN_INTERVAL) {
+    lastCloudUpdate = now;
+    cloudSendUpdate();
   } else if (now - lastCloudPoll >= CLOUD_POLL_INTERVAL) {
     lastCloudPoll = now;
     cloudPollCommands();
