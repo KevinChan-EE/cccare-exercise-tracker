@@ -1,6 +1,6 @@
 import { request, UnauthorizedError } from "/api.js";
 
-const STATUS_POLL_MS = 2_000;
+const STATUS_POLL_MS = 1_000;
 
 const api = {
   login: (username, password) =>
