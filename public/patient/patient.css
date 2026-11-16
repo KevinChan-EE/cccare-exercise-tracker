@@ -1,0 +1,115 @@
+/* Patient page: larger text and controls than the staff dashboard. */
+
+/* No navigation in the middle, so the name and Sign out sit on the right. */
+.topbar {
+  grid-template-columns: 1fr auto;
+}
+
+.patient-history td[data-label="Reps"] {
+  white-space: nowrap;
+}
+
+.patient-history td[data-label="Reps"] strong {
+  display: inline;
+}
+
+.tracker-list {
+  display: grid;
+  gap: 18px;
+  margin-bottom: 22px;
+}
+
+.patient-card {
+  padding: 24px;
+}
+
+.patient-card:hover {
+  transform: none;
+}
+
+.patient-card .current-exercise strong {
+  font-size: 1.5rem;
+}
+
+.patient-card .current-exercise p {
+  font-size: 0.9rem;
+  white-space: normal;
+}
+
+.patient-card .live-numbers strong {
+  font-size: 2rem;
+}
+
+.patient-card .live-numbers span {
+  font-size: 0.8rem;
+}
+
+.patient-card .device-state {
+  font-size: 0.8rem;
+  padding: 7px 11px;
+}
+
+.patient-card .device-state.offline {
+  background: rgba(255, 100, 116, 0.12);
+  color: var(--danger);
+}
+
+.patient-controls {
+  display: grid;
+  grid-template-columns: 2fr 1fr 1fr;
+  gap: 12px;
+  margin-top: 20px;
+}
+
+.patient-controls .button {
+  justify-content: center;
+  min-height: 56px;
+  font-size: 1rem;
+}
+
+.command-feedback {
+  min-height: 1.4em;
+  margin: 14px 0 0;
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
+.command-feedback.done {
+  color: var(--success);
+}
+
+.command-feedback.failed {
+  color: var(--danger);
+}
+
+.offline-help {
+  margin: 14px 0 0;
+  padding: 12px 14px;
+  border: 1px solid rgba(255, 100, 116, 0.25);
+  border-radius: 12px;
+  background: rgba(255, 100, 116, 0.07);
+  color: #ffc2c8;
+  font-size: 0.88rem;
+}
+
+.patient-history {
+  padding: 22px;
+}
+
+@media (max-width: 720px) {
+  .patient-card {
+    padding: 18px;
+  }
+
+  .patient-controls {
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .patient-controls .start-button {
+    grid-column: 1 / -1;
+  }
+
+  .patient-card .live-numbers strong {
+    font-size: 1.5rem;
+  }
+}

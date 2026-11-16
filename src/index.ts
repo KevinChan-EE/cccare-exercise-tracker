@@ -89,15 +89,51 @@ interface StaffSessionRow {
   display_name: string;
 }
 
+// Staff and patients sign in the same way; only their tables and cookie differ.
+interface AccountKind {
+  cookie: string;
+  usersTable: "staff_users" | "patients";
+  sessionsTable: "staff_sessions" | "patient_sessions";
+  userColumn: "staff_user_id" | "patient_id";
+  responseKey: "staff" | "patient";
+}
+
+type DeviceCommand = "start" | "skip" | "end";
+
 const responseHeaders = {
   "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Headers": "Content-Type",
+  "Access-Control-Allow-Headers": "Content-Type, Authorization",
   "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
   "Cache-Control": "no-store",
 };
 
 const STAFF_COOKIE = "cccare_staff";
+const PATIENT_COOKIE = "cccare_patient";
 const STAFF_SESSION_SECONDS = 12 * 60 * 60;
+// A queued command that the tracker has not run within this time is expired,
+// so a Start pressed while the bridge was off never fires minutes later.
+const COMMAND_EXPIRY_SECONDS = 60;
+// The bridge fetches commands about once a second while the Arduino answers.
+// The check-in time is written at most this often, and a tracker counts as
+// online while its last check-in is newer than TRACKER_ONLINE_SECONDS.
+const HEARTBEAT_WRITE_SECONDS = 5;
+const TRACKER_ONLINE_SECONDS = 20;
+
+const STAFF_ACCOUNTS: AccountKind = {
+  cookie: STAFF_COOKIE,
+  usersTable: "staff_users",
+  sessionsTable: "staff_sessions",
+  userColumn: "staff_user_id",
+  responseKey: "staff",
+};
+
+const PATIENT_ACCOUNTS: AccountKind = {
+  cookie: PATIENT_COOKIE,
+  usersTable: "patients",
+  sessionsTable: "patient_sessions",
+  userColumn: "patient_id",
+  responseKey: "patient",
+};
 // Cloudflare Workers caps PBKDF2 at 100,000 iterations.
 const PBKDF2_ITERATIONS = 100_000;
 // Used when a username does not exist so the response time does not reveal it.
@@ -163,37 +199,50 @@ function readCookie(request: Request, name: string): string | null {
   return null;
 }
 
-function staffCookie(request: Request, token: string, maxAge: number): string {
+function sessionCookie(request: Request, name: string, token: string, maxAge: number): string {
   const secure = new URL(request.url).protocol === "https:" ? "; Secure" : "";
-  return `${STAFF_COOKIE}=${token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${maxAge}${secure}`;
+  return `${name}=${token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${maxAge}${secure}`;
 }
 
-async function requireStaff(request: Request, env: Env): Promise<StaffSessionRow> {
-  const token = readCookie(request, STAFF_COOKIE);
+async function requireAccount(
+  request: Request,
+  env: Env,
+  kind: AccountKind,
+): Promise<StaffSessionRow> {
+  const token = readCookie(request, kind.cookie);
   if (!token || !/^[0-9a-f]{64}$/.test(token)) {
     throw new ApiError(401, "Please sign in to continue.");
   }
 
-  const staff = await env.DB.prepare(
-    `SELECT su.id, su.username, su.display_name
-       FROM staff_sessions ss
-       JOIN staff_users su ON su.id = ss.staff_user_id
-      WHERE ss.token_hash = ? AND ss.expires_at > ?`,
+  // Table names come from the fixed AccountKind constants, never from input.
+  const account = await env.DB.prepare(
+    `SELECT u.id, u.username, u.display_name
+       FROM ${kind.sessionsTable} s
+       JOIN ${kind.usersTable} u ON u.id = s.${kind.userColumn}
+      WHERE s.token_hash = ? AND s.expires_at > ?`,
   )
     .bind(await sha256Hex(token), new Date().toISOString())
     .first<StaffSessionRow>();
 
-  if (!staff) {
+  if (!account) {
     throw new ApiError(401, "Your session has expired. Please sign in again.");
   }
-  return staff;
+  return account;
+}
+
+function requireStaff(request: Request, env: Env): Promise<StaffSessionRow> {
+  return requireAccount(request, env, STAFF_ACCOUNTS);
+}
+
+function requirePatient(request: Request, env: Env): Promise<StaffSessionRow> {
+  return requireAccount(request, env, PATIENT_ACCOUNTS);
 }
 
 function mapStaff(staff: StaffSessionRow) {
   return { id: staff.id, username: staff.username, displayName: staff.display_name };
 }
 
-async function login(request: Request, env: Env): Promise<Response> {
+async function login(request: Request, env: Env, kind: AccountKind): Promise<Response> {
   const body = await readBody(request);
   const username = requiredString(body, "username", 80);
   const password = body.password;
@@ -203,7 +252,7 @@ async function login(request: Request, env: Env): Promise<Response> {
 
   const user = await env.DB.prepare(
     `SELECT id, username, display_name, password_hash, password_salt, password_iterations
-       FROM staff_users
+       FROM ${kind.usersTable}
       WHERE username = ?`,
   )
     .bind(username)
@@ -224,29 +273,358 @@ async function login(request: Request, env: Env): Promise<Response> {
 
   await env.DB.batch([
     env.DB
-      .prepare("DELETE FROM staff_sessions WHERE expires_at <= ?")
+      .prepare(`DELETE FROM ${kind.sessionsTable} WHERE expires_at <= ?`)
       .bind(now.toISOString()),
     env.DB
       .prepare(
-        `INSERT INTO staff_sessions (token_hash, staff_user_id, created_at, expires_at)
+        `INSERT INTO ${kind.sessionsTable} (token_hash, ${kind.userColumn}, created_at, expires_at)
          VALUES (?, ?, ?, ?)`,
       )
       .bind(await sha256Hex(token), user.id, now.toISOString(), expiresAt.toISOString()),
   ]);
 
-  return json({ staff: mapStaff(user) }, 200, {
-    "Set-Cookie": staffCookie(request, token, STAFF_SESSION_SECONDS),
+  return json({ [kind.responseKey]: mapStaff(user) }, 200, {
+    "Set-Cookie": sessionCookie(request, kind.cookie, token, STAFF_SESSION_SECONDS),
   });
 }
 
-async function logout(request: Request, env: Env): Promise<Response> {
-  const token = readCookie(request, STAFF_COOKIE);
+async function logout(request: Request, env: Env, kind: AccountKind): Promise<Response> {
+  const token = readCookie(request, kind.cookie);
   if (token) {
-    await env.DB.prepare("DELETE FROM staff_sessions WHERE token_hash = ?")
+    await env.DB.prepare(`DELETE FROM ${kind.sessionsTable} WHERE token_hash = ?`)
       .bind(await sha256Hex(token))
       .run();
   }
-  return json({ ok: true }, 200, { "Set-Cookie": staffCookie(request, "", 0) });
+  return json({ ok: true }, 200, { "Set-Cookie": sessionCookie(request, kind.cookie, "", 0) });
+}
+
+// Trackers prove who they are with "Authorization: Bearer <secret>". The
+// secret is 32 random bytes, so a plain SHA-256 hash is enough to store it.
+async function requireDevice(request: Request, env: Env, deviceId: string): Promise<void> {
+  const header = request.headers.get("authorization") ?? "";
+  const match = header.match(/^Bearer\s+([0-9a-f]{64})$/i);
+  if (!match) {
+    throw new ApiError(401, "This tracker must send its device secret.");
+  }
+
+  const credential = await env.DB.prepare(
+    "SELECT secret_hash FROM device_credentials WHERE device_id = ?",
+  )
+    .bind(deviceId)
+    .first<{ secret_hash: string }>();
+
+  // Same answer for an unknown tracker and a wrong secret, so the response
+  // does not reveal which tracker IDs exist.
+  const candidate = await sha256Hex(match[1].toLowerCase());
+  if (!credential || !safeEqual(candidate, credential.secret_hash)) {
+    throw new ApiError(401, "The device secret is not valid for this tracker.");
+  }
+}
+
+function commandCutoff(now: Date): string {
+  return new Date(now.getTime() - COMMAND_EXPIRY_SECONDS * 1_000).toISOString();
+}
+
+function expireCommands(env: Env, deviceId: string, now: Date): D1PreparedStatement {
+  return env.DB
+    .prepare(
+      `UPDATE device_commands
+          SET status = 'expired', completed_at = ?
+        WHERE device_id = ? AND status IN ('pending', 'sent') AND created_at < ?`,
+    )
+    .bind(now.toISOString(), deviceId, commandCutoff(now));
+}
+
+async function queuePatientCommand(
+  request: Request,
+  env: Env,
+  patient: StaffSessionRow,
+): Promise<Response> {
+  const body = await readBody(request);
+  const command = oneOf(body, "command", ["start", "skip", "end"] as const);
+  const requestedDevice = optionalString(body, "deviceId", "", 100);
+
+  const assigned = await env.DB.prepare(
+    "SELECT device_id FROM patient_devices WHERE patient_id = ? ORDER BY assigned_at ASC",
+  )
+    .bind(patient.id)
+    .all<{ device_id: string }>();
+  const deviceIds = assigned.results.map((row) => row.device_id);
+
+  let deviceId: string;
+  if (deviceIds.length === 0) {
+    throw new ApiError(409, "No tracker is assigned to your account yet. Ask staff to assign one.");
+  } else if (requestedDevice) {
+    if (!deviceIds.includes(requestedDevice)) {
+      throw new ApiError(403, "That tracker is not assigned to your account.");
+    }
+    deviceId = requestedDevice;
+  } else if (deviceIds.length === 1) {
+    deviceId = deviceIds[0];
+  } else {
+    throw new ApiError(400, "deviceId is required because more than one tracker is assigned to you.");
+  }
+
+  const now = new Date();
+  const id = crypto.randomUUID();
+  await env.DB.batch([
+    expireCommands(env, deviceId, now),
+    env.DB
+      .prepare(
+        `INSERT INTO device_commands (id, device_id, patient_id, command, status, created_at)
+         VALUES (?, ?, ?, ?, 'pending', ?)`,
+      )
+      .bind(id, deviceId, patient.id, command, now.toISOString()),
+  ]);
+
+  return json(
+    { command: { id, deviceId, command, status: "pending", createdAt: now.toISOString() } },
+    201,
+  );
+}
+
+async function fetchDeviceCommands(request: Request, env: Env): Promise<Response> {
+  const deviceId = new URL(request.url).searchParams.get("deviceId")?.trim() ?? "";
+  if (!deviceId || deviceId.length > 100) {
+    throw new ApiError(400, "deviceId query parameter is required.");
+  }
+  await requireDevice(request, env, deviceId);
+
+  const now = new Date();
+  await env.DB.batch([
+    expireCommands(env, deviceId, now),
+    env.DB
+      .prepare(
+        `UPDATE device_credentials SET last_seen_at = ?
+          WHERE device_id = ? AND (last_seen_at IS NULL OR last_seen_at < ?)`,
+      )
+      .bind(
+        now.toISOString(),
+        deviceId,
+        new Date(now.getTime() - HEARTBEAT_WRITE_SECONDS * 1_000).toISOString(),
+      ),
+  ]);
+
+  // One UPDATE claims the commands, so two overlapping polls can never both
+  // receive the same command: each command is handed out at most once.
+  const claimed = await env.DB.prepare(
+    `UPDATE device_commands
+        SET status = 'sent', sent_at = ?
+      WHERE device_id = ? AND status = 'pending'
+      RETURNING id, command, created_at, patient_id`,
+  )
+    .bind(now.toISOString(), deviceId)
+    .all<{ id: string; command: DeviceCommand; created_at: string; patient_id: string | null }>();
+
+  // The bridge passes the patient's name to the Arduino on Start, so the
+  // workout is saved under the patient who pressed the button.
+  const patientIds = [...new Set(claimed.results.flatMap((row) => (row.patient_id ? [row.patient_id] : [])))];
+  const names = new Map<string, string>();
+  if (patientIds.length > 0) {
+    const rows = await env.DB.prepare(
+      `SELECT id, display_name FROM patients WHERE id IN (${patientIds.map(() => "?").join(", ")})`,
+    )
+      .bind(...patientIds)
+      .all<{ id: string; display_name: string }>();
+    for (const row of rows.results) names.set(row.id, row.display_name);
+  }
+
+  const commands = claimed.results
+    .sort((a, b) => a.created_at.localeCompare(b.created_at))
+    .map((row) => ({
+      id: row.id,
+      command: row.command,
+      createdAt: row.created_at,
+      participantName: (row.patient_id && names.get(row.patient_id)) || null,
+    }));
+
+  return json({ commands });
+}
+
+async function acknowledgeDeviceCommand(
+  request: Request,
+  env: Env,
+  commandId: string,
+): Promise<Response> {
+  const body = await readBody(request);
+  const deviceId = requiredString(body, "deviceId", 100);
+  await requireDevice(request, env, deviceId);
+  const status = oneOf(body, "status", ["done", "failed"] as const);
+  const message = optionalString(body, "message", "", 160);
+
+  const result = await env.DB.prepare(
+    `UPDATE device_commands
+        SET status = ?, result_message = ?, completed_at = ?
+      WHERE id = ? AND device_id = ? AND status = 'sent'`,
+  )
+    .bind(status, message || null, new Date().toISOString(), commandId, deviceId)
+    .run();
+
+  if (result.meta.changes === 0) {
+    const existing = await env.DB.prepare(
+      "SELECT status FROM device_commands WHERE id = ? AND device_id = ?",
+    )
+      .bind(commandId, deviceId)
+      .first<{ status: string }>();
+    if (!existing) throw new ApiError(404, "Command was not found for this tracker.");
+    throw new ApiError(409, `Command is already ${existing.status}.`);
+  }
+
+  return json({ ok: true, id: commandId, status });
+}
+
+interface PatientTrackerRow {
+  device_id: string;
+  device_name: string;
+  last_seen_at: string | null;
+  session_id: string | null;
+  state: "ready" | "active" | "finished" | null;
+  exercise_index: number | null;
+  exercise_name: string | null;
+  current_reps: number | null;
+  target_reps: number | null;
+  bpm: number | null;
+  elapsed_seconds: number | null;
+  message: string | null;
+  updated_at: string | null;
+}
+
+interface PatientCommandRow {
+  id: string;
+  device_id: string;
+  command: DeviceCommand;
+  status: "pending" | "sent" | "done" | "failed" | "expired";
+  result_message: string | null;
+  created_at: string;
+}
+
+// Live card for each tracker assigned to the signed-in patient, with whether
+// the bridge is checking in and how the patient's latest command went.
+async function patientStatus(env: Env, patient: StaffSessionRow): Promise<Response> {
+  const trackers = await env.DB.prepare(
+    `SELECT pd.device_id, COALESCE(d.display_name, pd.device_id) AS device_name,
+            dc.last_seen_at,
+            ls.workout_session_id AS session_id, ls.state, ls.exercise_index,
+            ls.exercise_name, ls.current_reps, ls.target_reps, ls.bpm,
+            ls.elapsed_seconds, ls.message, ls.updated_at
+       FROM patient_devices pd
+       JOIN device_credentials dc ON dc.device_id = pd.device_id
+       LEFT JOIN devices d ON d.id = pd.device_id
+       LEFT JOIN live_status ls ON ls.device_id = pd.device_id
+      WHERE pd.patient_id = ?
+      ORDER BY pd.assigned_at ASC`,
+  )
+    .bind(patient.id)
+    .all<PatientTrackerRow>();
+
+  const now = new Date();
+  if (trackers.results.length > 0) {
+    await env.DB.batch(trackers.results.map((row) => expireCommands(env, row.device_id, now)));
+  }
+
+  const commands = await env.DB.prepare(
+    `SELECT id, device_id, command, status, result_message, created_at
+       FROM (SELECT *, ROW_NUMBER() OVER (PARTITION BY device_id ORDER BY created_at DESC) AS position
+               FROM device_commands WHERE patient_id = ?)
+      WHERE position = 1`,
+  )
+    .bind(patient.id)
+    .all<PatientCommandRow>();
+  const latestCommand = new Map(commands.results.map((row) => [row.device_id, row]));
+
+  return json({
+    trackers: trackers.results.map((row) => {
+      const command = latestCommand.get(row.device_id);
+      return {
+        deviceId: row.device_id,
+        deviceName: row.device_name,
+        online: row.last_seen_at !== null &&
+          now.getTime() - Date.parse(row.last_seen_at) < TRACKER_ONLINE_SECONDS * 1_000,
+        lastSeenAt: row.last_seen_at,
+        live: row.state
+          ? {
+              sessionId: row.session_id,
+              state: row.state,
+              exerciseIndex: row.exercise_index,
+              exerciseName: row.exercise_name,
+              currentReps: row.current_reps ?? 0,
+              targetReps: row.target_reps ?? 0,
+              bpm: row.bpm,
+              elapsedSeconds: row.elapsed_seconds ?? 0,
+              message: row.message ?? "",
+              updatedAt: row.updated_at,
+            }
+          : null,
+        lastCommand: command
+          ? {
+              id: command.id,
+              command: command.command,
+              status: command.status,
+              message: command.result_message,
+              createdAt: command.created_at,
+            }
+          : null,
+      };
+    }),
+    serverTime: now.toISOString(),
+  });
+}
+
+// A patient's history is every workout on a tracker assigned to them, from
+// the time it was assigned. Workouts from before the assignment stay hidden.
+async function patientWorkouts(
+  request: Request,
+  env: Env,
+  patient: StaffSessionRow,
+): Promise<Response> {
+  const requestedLimit = Number(new URL(request.url).searchParams.get("limit") ?? 50);
+  const limit = Number.isInteger(requestedLimit) ? Math.min(Math.max(requestedLimit, 1), 50) : 50;
+
+  const sessions = await env.DB.prepare(
+    `SELECT ws.id, ws.device_id, COALESCE(d.display_name, ws.device_id) AS device_name,
+            ws.participant_name, ws.started_at, ws.completed_at, ws.status,
+            ws.duration_seconds, ws.average_bpm,
+            COUNT(er.id) AS exercise_count,
+            COALESCE(SUM(er.actual_reps), 0) AS total_reps,
+            COALESCE(SUM(er.target_reps), 0) AS target_reps
+       FROM workout_sessions ws
+       JOIN patient_devices pd ON pd.device_id = ws.device_id AND pd.patient_id = ?
+       LEFT JOIN devices d ON d.id = ws.device_id
+       LEFT JOIN exercise_results er ON er.workout_session_id = ws.id
+      WHERE ws.started_at >= pd.assigned_at
+      GROUP BY ws.id
+      ORDER BY ws.started_at DESC
+      LIMIT ?`,
+  )
+    .bind(patient.id, limit)
+    .all<HistoryRow>();
+
+  const exercisesBySession = new Map<string, ExerciseRow[]>();
+  if (sessions.results.length > 0) {
+    const ids = sessions.results.map((row) => row.id);
+    const exercises = await env.DB.prepare(
+      `SELECT workout_session_id, exercise_index, exercise_name, target_reps, actual_reps, status
+         FROM exercise_results
+        WHERE workout_session_id IN (${ids.map(() => "?").join(", ")})
+        ORDER BY exercise_index ASC`,
+    )
+      .bind(...ids)
+      .all<ExerciseRow & { workout_session_id: string }>();
+    for (const row of exercises.results) {
+      const list = exercisesBySession.get(row.workout_session_id) ?? [];
+      list.push(row);
+      exercisesBySession.set(row.workout_session_id, list);
+    }
+  }
+
+  return json({
+    workouts: sessions.results.map((row) => ({
+      ...mapSession(row, exercisesBySession.get(row.id) ?? []),
+      exerciseCount: Number(row.exercise_count),
+      totalReps: Number(row.total_reps),
+      targetReps: Number(row.target_reps),
+    })),
+  });
 }
 
 function emptyResponse(status = 204): Response {
@@ -518,6 +896,7 @@ async function listWorkouts(request: Request, env: Env): Promise<Response> {
 async function startWorkout(request: Request, env: Env): Promise<Response> {
   const body = await readBody(request);
   const deviceId = requiredString(body, "deviceId", 100);
+  await requireDevice(request, env, deviceId);
   const deviceName = optionalString(body, "deviceName", deviceId, 80);
   const participantName = optionalString(body, "participantName", "Demo participant", 80);
   const sessionId = optionalString(body, "sessionId", crypto.randomUUID(), 100);
@@ -602,6 +981,7 @@ async function startWorkout(request: Request, env: Env): Promise<Response> {
 async function updateWorkout(request: Request, env: Env): Promise<Response> {
   const body = await readBody(request);
   const deviceId = requiredString(body, "deviceId", 100);
+  await requireDevice(request, env, deviceId);
   const sessionId = requiredString(body, "sessionId", 100);
   const exerciseIndex = integer(body, "exerciseIndex", 0, 19);
   const exerciseName = requiredString(body, "exerciseName", 80);
@@ -710,6 +1090,7 @@ async function updateWorkout(request: Request, env: Env): Promise<Response> {
 async function completeWorkout(request: Request, env: Env): Promise<Response> {
   const body = await readBody(request);
   const deviceId = requiredString(body, "deviceId", 100);
+  await requireDevice(request, env, deviceId);
   const sessionId = requiredString(body, "sessionId", 100);
   const status = oneOf(body, "status", ["completed", "ended_early"] as const);
   const durationSeconds = integer(body, "durationSeconds", 0, 86_400);
@@ -828,13 +1209,42 @@ async function routeApi(request: Request, env: Env): Promise<Response> {
 
   // Staff sign-in.
   if (request.method === "POST" && pathname === "/api/v1/auth/login") {
-    return login(request, env);
+    return login(request, env, STAFF_ACCOUNTS);
   }
   if (request.method === "POST" && pathname === "/api/v1/auth/logout") {
-    return logout(request, env);
+    return logout(request, env, STAFF_ACCOUNTS);
   }
   if (request.method === "GET" && pathname === "/api/v1/auth/me") {
     return json({ staff: mapStaff(await requireStaff(request, env)) });
+  }
+
+  // Patient sign-in and commands.
+  if (request.method === "POST" && pathname === "/api/v1/patient/auth/login") {
+    return login(request, env, PATIENT_ACCOUNTS);
+  }
+  if (request.method === "POST" && pathname === "/api/v1/patient/auth/logout") {
+    return logout(request, env, PATIENT_ACCOUNTS);
+  }
+  if (request.method === "GET" && pathname === "/api/v1/patient/auth/me") {
+    return json({ patient: mapStaff(await requirePatient(request, env)) });
+  }
+  if (request.method === "POST" && pathname === "/api/v1/patient/commands") {
+    return queuePatientCommand(request, env, await requirePatient(request, env));
+  }
+  if (request.method === "GET" && pathname === "/api/v1/patient/status") {
+    return patientStatus(env, await requirePatient(request, env));
+  }
+  if (request.method === "GET" && pathname === "/api/v1/patient/workouts") {
+    return patientWorkouts(request, env, await requirePatient(request, env));
+  }
+
+  // Tracker command queue, used by the bridge with the tracker's secret.
+  if (request.method === "GET" && pathname === "/api/v1/device/commands") {
+    return fetchDeviceCommands(request, env);
+  }
+  const ackMatch = pathname.match(/^\/api\/v1\/device\/commands\/([^/]+)\/ack$/);
+  if (request.method === "POST" && ackMatch) {
+    return acknowledgeDeviceCommand(request, env, decodeURIComponent(ackMatch[1]));
   }
 
   // Staff-only dashboard data.
@@ -847,8 +1257,8 @@ async function routeApi(request: Request, env: Env): Promise<Response> {
     return listWorkouts(request, env);
   }
 
-  // Tracker endpoints used by the Arduino bridge. These stay open so the
-  // existing bridge and devices keep working without a staff login.
+  // Tracker endpoints used by the Arduino bridge. They need no staff login,
+  // but each request must carry the tracker's device secret.
   if (request.method === "POST" && pathname === "/api/v1/workouts/start") {
     return startWorkout(request, env);
   }
