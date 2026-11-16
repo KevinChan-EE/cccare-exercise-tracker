@@ -1597,7 +1597,9 @@ bool cloudCompleteWorkout() {
 // The website hands each command out only once, so all of them are run here.
 void cloudPollCommands() {
   String response;
-  int status = cloudRequest("GET", String("/api/v1/device/commands?deviceId=") + DEVICE_ID, "", response);
+  // Reporting the state lets the website close a workout this board lost by restarting.
+  int status = cloudRequest("GET", String("/api/v1/device/commands?deviceId=") + DEVICE_ID +
+                            "&state=" + workoutStateName(), "", response);
   if (status == 401) {
     reportCloudError("The website rejected DEVICE_SECRET. Create a new one with npm run device:add -- --remote.");
     return;

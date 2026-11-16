@@ -391,7 +391,37 @@ async function fetchDeviceCommands(request: Request, env: Env): Promise<Response
   await requireDevice(request, env, deviceId);
 
   const now = new Date();
+  const nowIso = now.toISOString();
+  // A tracker that says it is Ready has no workout running. If the website
+  // still shows one as active, the tracker restarted mid-workout, so close it;
+  // otherwise the patient page keeps Start disabled.
+  const closeStaleWorkout =
+    new URL(request.url).searchParams.get("state") === "ready"
+      ? [
+          env.DB
+            .prepare(
+              `UPDATE exercise_results SET status = 'skipped', updated_at = ?
+                WHERE status = 'active' AND workout_session_id IN (
+                  SELECT id FROM workout_sessions WHERE device_id = ? AND status = 'active')`,
+            )
+            .bind(nowIso, deviceId),
+          env.DB
+            .prepare(
+              `UPDATE workout_sessions SET status = 'ended_early', completed_at = ?, updated_at = ?
+                WHERE device_id = ? AND status = 'active'`,
+            )
+            .bind(nowIso, nowIso, deviceId),
+          env.DB
+            .prepare(
+              `UPDATE live_status SET state = 'ready', message = 'The tracker restarted, so the workout was closed.', updated_at = ?
+                WHERE device_id = ? AND state = 'active'`,
+            )
+            .bind(nowIso, deviceId),
+        ]
+      : [];
+
   await env.DB.batch([
+    ...closeStaleWorkout,
     expireCommands(env, deviceId, now),
     env.DB
       .prepare(

@@ -440,10 +440,12 @@ async function forwardCommand(config, command) {
   }
 }
 
-async function relayCommands(config) {
+async function relayCommands(config, workoutState) {
+  // Reporting the board's state lets the website close a workout the board lost.
+  const state = Object.keys(ARDUINO_STATES).find((name) => ARDUINO_STATES[name] === workoutState) ?? "";
   const { commands } = await apiRequest(
     config,
-    `/api/v1/device/commands?deviceId=${encodeURIComponent(config.deviceId)}`,
+    `/api/v1/device/commands?deviceId=${encodeURIComponent(config.deviceId)}&state=${state}`,
   );
 
   for (const command of commands ?? []) {
@@ -550,7 +552,7 @@ async function runBridge(config) {
     // queued and expire after 60 seconds instead of running late.
     if (arduinoReachable && !stopped) {
       try {
-        await relayCommands(config);
+        await relayCommands(config, previousArduinoState);
         clearError("commands", "[Command] Command queue reachable again.");
       } catch (error) {
         reportError("commands", `[Command] ${error instanceof Error ? error.message : error}`);
