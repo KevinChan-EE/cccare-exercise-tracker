@@ -13,3 +13,6 @@ agent/
 
 # Wi-Fi credentials for the Arduino sketches
 arduino/**/secrets.h
+
+# The laptop bridge's device secret (created by npm run device:add -- --save)
+bridge/device-secret.txt

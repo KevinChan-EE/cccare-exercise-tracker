@@ -3,9 +3,11 @@
 //
 //   npm run device:add -- --device-id arduino-uno-r4-1
 //   npm run device:add -- --device-id arduino-uno-r4-1 --remote
+//   npm run device:add -- --device-id arduino-uno-r4-1 --save
 //
 // The secret is printed once. Only its SHA-256 hash is stored in the database.
-// Keep the secret out of git: the bridge reads it from a local, ignored file.
+// --save also writes it to bridge/device-secret.txt, which git ignores and the
+// bridge reads by default.
 
 import { execFileSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
@@ -16,13 +18,15 @@ import { fileURLToPath } from "node:url";
 
 const DATABASE = "cccare-exercise-tracker";
 const projectRoot = join(dirname(fileURLToPath(import.meta.url)), "..");
+const BRIDGE_SECRET_FILE = join(projectRoot, "bridge", "device-secret.txt");
 
 function parseArgs(argv) {
-  const options = { remote: false };
+  const options = { remote: false, save: false };
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index];
     if (arg === "--remote") options.remote = true;
     else if (arg === "--local") options.remote = false;
+    else if (arg === "--save") options.save = true;
     else if (arg === "--device-id") options.deviceId = argv[++index];
     else if (arg === "--help" || arg === "-h") options.help = true;
     else throw new Error(`Unknown option: ${arg}`);
@@ -37,7 +41,7 @@ function sqlString(value) {
 function main() {
   const options = parseArgs(process.argv.slice(2));
   if (options.help || !options.deviceId) {
-    console.log("Usage: npm run device:add -- --device-id <tracker id> [--remote]");
+    console.log("Usage: npm run device:add -- --device-id <tracker id> [--remote] [--save]");
     process.exit(options.help ? 0 : 1);
   }
 
@@ -73,8 +77,13 @@ ON CONFLICT(device_id) DO UPDATE SET
   }
 
   console.log(`\nDevice secret for "${deviceId}" saved to the ${options.remote ? "cloud" : "local"} database.`);
-  console.log("Copy it now. It is not stored anywhere and will not be shown again:\n");
-  console.log(`  ${secret}\n`);
+  if (options.save) {
+    writeFileSync(BRIDGE_SECRET_FILE, `${secret}\n`, { mode: 0o600 });
+    console.log(`The bridge will read it from ${BRIDGE_SECRET_FILE} (ignored by git).`);
+  } else {
+    console.log("Copy it now. It is not stored anywhere and will not be shown again:\n");
+    console.log(`  ${secret}\n`);
+  }
   console.log("Any earlier secret for this tracker no longer works.");
 }
 

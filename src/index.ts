@@ -394,14 +394,32 @@ async function fetchDeviceCommands(request: Request, env: Env): Promise<Response
     `UPDATE device_commands
         SET status = 'sent', sent_at = ?
       WHERE device_id = ? AND status = 'pending'
-      RETURNING id, command, created_at`,
+      RETURNING id, command, created_at, patient_id`,
   )
     .bind(now.toISOString(), deviceId)
-    .all<{ id: string; command: DeviceCommand; created_at: string }>();
+    .all<{ id: string; command: DeviceCommand; created_at: string; patient_id: string | null }>();
+
+  // The bridge passes the patient's name to the Arduino on Start, so the
+  // workout is saved under the patient who pressed the button.
+  const patientIds = [...new Set(claimed.results.flatMap((row) => (row.patient_id ? [row.patient_id] : [])))];
+  const names = new Map<string, string>();
+  if (patientIds.length > 0) {
+    const rows = await env.DB.prepare(
+      `SELECT id, display_name FROM patients WHERE id IN (${patientIds.map(() => "?").join(", ")})`,
+    )
+      .bind(...patientIds)
+      .all<{ id: string; display_name: string }>();
+    for (const row of rows.results) names.set(row.id, row.display_name);
+  }
 
   const commands = claimed.results
     .sort((a, b) => a.created_at.localeCompare(b.created_at))
-    .map((row) => ({ id: row.id, command: row.command, createdAt: row.created_at }));
+    .map((row) => ({
+      id: row.id,
+      command: row.command,
+      createdAt: row.created_at,
+      participantName: (row.patient_id && names.get(row.patient_id)) || null,
+    }));
 
   return json({ commands });
 }

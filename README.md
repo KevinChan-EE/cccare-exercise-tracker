@@ -14,7 +14,7 @@ A school-project prototype that lets CCCARE staff sign in and view live exercise
 - Cloudflare D1 SQL database
 - Responsive phone, tablet, and desktop interface
 
-The dashboard and history require a staff login. The tracker endpoints used by the Arduino bridge (`start`, `update`, `complete`) do not, so the existing bridge keeps working unchanged.
+The dashboard and history require a staff login. The tracker endpoints used by the Arduino bridge (`start`, `update`, `complete`) need the tracker's device secret instead (see **Device secret** below).
 
 ## Architecture
 
@@ -85,7 +85,20 @@ Deleting a session permanently removes it and its exercise results. It cannot be
 
 ## Connect the existing Arduino without changing its sketch
 
-The included laptop bridge reads the pipe-separated `/data` response already provided by the Arduino sketch. It turns Arduino workout states into start, live-update, and completion requests for this website.
+The included laptop bridge reads the Arduino's `/data` response (JSON from current sketches, or the older pipe-separated format). It turns Arduino workout states into start, live-update, and completion requests for this website. It also fetches Start, Skip and End commands that patients queue on the website, forwards them to the Arduino, and reports whether the Arduino accepted them.
+
+Use the `arduino/Arduino_Code_Nov_15_Bridge` sketch with the bridge. It is the Nov 15 sketch with the local page's own Cloudflare upload removed, because the website now requires a device secret that a browser page cannot keep private.
+
+### Device secret
+
+The website only accepts tracker data and commands from a tracker that sends its device secret. Create one once per tracker and database:
+
+```powershell
+npm.cmd run device:add -- --device-id arduino-uno-r4-1 --save           # local website
+npm.cmd run device:add -- --device-id arduino-uno-r4-1 --remote --save  # Cloudflare website
+```
+
+`--save` writes the secret to `bridge/device-secret.txt`, which git ignores and the bridge reads by default. Running the command again replaces the secret, and the old one stops working. Each database has its own secret, so run the matching command when you switch between the local and Cloudflare websites.
 
 ### Local connection on Windows
 
@@ -125,7 +138,7 @@ The bridge should print:
 
 ```text
 [Website] API and database connected.
-[Arduino] Ready. Start the workout at http://192.168.4.1
+[Arduino] Ready. Start the workout from the patient page or the Arduino page.
 ```
 
 Open these two browser tabs:
@@ -167,6 +180,8 @@ npm.cmd run bridge -- --help
 
 - If the bridge cannot reach the Arduino, confirm the laptop is connected to the Arduino access point and open `http://192.168.4.1/data` in a browser.
 - If the bridge cannot reach the website, confirm `npm.cmd run dev` is still running in the first PowerShell window.
+- If the bridge says the website rejected the device secret, run `npm.cmd run device:add -- --device-id arduino-uno-r4-1 --save` again (add `--remote` for the Cloudflare website).
+- Patient commands are only fetched while the Arduino answers. If it is unreachable, commands stay queued and expire after 60 seconds instead of running late.
 - The bridge retries failed connections and reports its expected Arduino and website addresses.
 - Press **Ctrl+C** in the bridge window to stop forwarding.
 
@@ -217,7 +232,7 @@ The website, API, and database fit comfortably within Cloudflare's free tiers fo
 
 ## API
 
-All request bodies use JSON. Endpoints marked **staff** need the session cookie set by `POST /api/v1/auth/login` and return `401` without it. The tracker endpoints accept requests from any source so the laptop bridge or an Arduino can post data.
+All request bodies use JSON. Endpoints marked **staff** need the session cookie set by `POST /api/v1/auth/login` and return `401` without it. The tracker endpoints need `Authorization: Bearer <device secret>` for the tracker named in `deviceId`, and return `401` without it.
 
 ### Check the service
 
