@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="description" content="CCCARE patient workout page" />
+    <title>CCCARE Patient</title>
+    <link rel="stylesheet" href="/styles.css" />
+    <link rel="stylesheet" href="/patient/patient.css" />
+  </head>
+  <body data-auth="checking">
+    <div class="ambient ambient-one"></div>
+    <div class="ambient ambient-two"></div>
+
+    <main id="login-screen" class="login-screen" aria-labelledby="login-title">
+      <section class="panel login-card">
+        <span class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 42 42" role="img">
+            <path d="M7 22h7l3-8 6 17 4-9h8" />
+          </svg>
+        </span>
+        <p class="eyebrow">CCCARE patient</p>
+        <h1 id="login-title">Sign in</h1>
+        <p class="login-subtitle">Sign in with the username and password your care team gave you.</p>
+
+        <form id="login-form" class="login-form" novalidate>
+          <label>
+            Username
+            <input id="login-username" name="username" autocomplete="username" maxlength="80" required />
+          </label>
+          <label>
+            Password
+            <input id="login-password" name="password" type="password" autocomplete="current-password" maxlength="200" required />
+          </label>
+          <p id="login-error" class="login-error" role="alert" hidden></p>
+          <button id="login-submit" class="button button-primary button-large" type="submit">Sign in</button>
+        </form>
+      </section>
+    </main>
+
+    <header class="topbar">
+      <a class="brand" href="/patient/" aria-label="CCCARE patient page">
+        <span class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 42 42" role="img">
+            <path d="M7 22h7l3-8 6 17 4-9h8" />
+          </svg>
+        </span>
+        <span>
+          <strong>CCCARE</strong>
+          <small>My workout</small>
+        </span>
+      </a>
+
+      <div class="topbar-actions">
+        <span id="patient-name" class="staff-name"></span>
+        <button id="logout-button" class="button button-secondary button-small" type="button">Sign out</button>
+      </div>
+    </header>
+
+    <main id="app-shell" class="page-shell">
+      <div class="page-heading">
+        <div>
+          <p class="eyebrow">Your tracker</p>
+          <h1 id="greeting">Your workout</h1>
+          <p>Start, skip or end your workout here. Your tracker responds within a few seconds.</p>
+        </div>
+      </div>
+
+      <section id="tracker-list" class="tracker-list" aria-live="polite"></section>
+
+      <section id="no-tracker" class="panel empty-state" hidden>
+        <h3>No tracker is assigned to you yet</h3>
+        <p>Ask your care team to assign your tracker, then refresh this page.</p>
+      </section>
+
+      <section class="panel history-panel patient-history" aria-labelledby="history-title">
+        <div class="panel-heading">
+          <div>
+            <h2 id="history-title">Your past workouts</h2>
+          </div>
+          <button id="refresh-history" class="button button-secondary button-small" type="button">Refresh</button>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Date</th>
+                <th>Status</th>
+                <th>Reps</th>
+                <th>Duration</th>
+                <th>Avg. BPM</th>
+                <th><span class="sr-only">Details</span></th>
+              </tr>
+            </thead>
+            <tbody id="history-body"></tbody>
+          </table>
+        </div>
+        <div id="history-empty" class="empty-state compact">
+          <h3>No workouts yet</h3>
+          <p>Finished workouts will appear here.</p>
+        </div>
+      </section>
+    </main>
+
+    <footer>
+      <p>CCCARE Exercise Tracker <span>•</span> School demonstration prototype</p>
+    </footer>
+
+    <dialog id="workout-dialog" class="workout-dialog">
+      <form method="dialog">
+        <button class="dialog-close" aria-label="Close workout details">×</button>
+      </form>
+      <div id="workout-dialog-content"></div>
+    </dialog>
+
+    <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+    <script type="module" src="/patient/patient.js"></script>
+  </body>
+</html>

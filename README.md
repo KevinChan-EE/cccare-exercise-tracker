@@ -83,6 +83,16 @@ Usernames can contain letters, numbers, dots, dashes, and underscores, and are n
 
 Deleting a session permanently removes it and its exercise results. It cannot be undone.
 
+### Patient page
+
+Patients sign in at `/patient` (for example `http://localhost:8787/patient`) with their own username and password. They see only the tracker assigned to them:
+
+- A live card with the current exercise, reps, heart rate and time, plus **Start**, **Skip** and **End** buttons. A button press reaches the Arduino through the laptop bridge, usually within 2 seconds, and the card shows whether the Arduino accepted it.
+- **Tracker offline** when the bridge has not checked in for 20 seconds, either because it is stopped or because it cannot reach the Arduino. The buttons are switched off while offline.
+- Their past workouts, with each exercise's reps. History covers every workout on their tracker from the time it was assigned to them.
+
+Patient accounts and tracker assignments are created from the command line in Phase 4 of `docs/patient-login-plan.md`. Until then, `npm run test:phase3` creates two local test patients, `phase3.alice` (password `phase3-alice-password`) and `phase3.bob`.
+
 ## Connect the existing Arduino without changing its sketch
 
 The included laptop bridge reads the Arduino's `/data` response (JSON from current sketches, or the older pipe-separated format). It turns Arduino workout states into start, live-update, and completion requests for this website. It also fetches Start, Skip and End commands that patients queue on the website, forwards them to the Arduino, and reports whether the Arduino accepted them.
@@ -248,6 +258,26 @@ POST /api/v1/auth/logout
 GET  /api/v1/auth/me
 ```
 
+### Patient routes
+
+These need the patient session cookie set by `POST /api/v1/patient/auth/login`, and only return the signed-in patient's own trackers and workouts.
+
+```http
+POST /api/v1/patient/auth/login   {"username": "...", "password": "..."}
+POST /api/v1/patient/auth/logout
+GET  /api/v1/patient/auth/me
+GET  /api/v1/patient/status       Live card, online flag and latest command per tracker
+GET  /api/v1/patient/workouts     Own history, with exercises (?limit=1-50)
+POST /api/v1/patient/commands     {"command": "start" | "skip" | "end", "deviceId": "optional"}
+```
+
+### Tracker command queue (bridge)
+
+```http
+GET  /api/v1/device/commands?deviceId=...      Claims pending commands and records a check-in
+POST /api/v1/device/commands/{id}/ack          {"deviceId": "...", "status": "done" | "failed", "message": "..."}
+```
+
 ### Read the dashboard (staff)
 
 ```http
@@ -395,15 +425,19 @@ npm run db:migrate:remote  # Apply migrations to cloud D1
 npm run dev                # Start local Wrangler development
 npm run bridge             # Forward the existing Arduino /data output
 npm run staff:add          # Create a staff login or reset its password
+npm run device:add         # Create or replace a tracker's device secret
+npm run test:phase1        # Local tests: device secret and command queue
+npm run test:phase2        # Local tests: bridge with a fake Arduino
+npm run test:phase3        # Local tests: patient page routes
 npm run deploy             # Deploy to Cloudflare
 ```
 
 ## Prototype limitations
 
-- Tracker endpoints are open, so anyone who knows the URL can submit workout data. Only signed-in staff can view or delete it.
 - Login attempts are not rate-limited.
 - Staff accounts are managed from the command line. There is no in-app account management.
-- A tracker is shown as online when it has updated within the last 30 seconds.
+- On the staff dashboard, a tracker is shown as online when it has updated within the last 30 seconds. On the patient page, it is online when the bridge checked in within the last 20 seconds.
+- A patient's history includes every workout on their tracker since it was assigned, including any started by a technician from the Arduino's own page.
 - Estimated heart-rate values are demonstration data and are not clinical measurements.
 - Physical Arduino networking still needs to be verified when the board is available.
 

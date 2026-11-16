@@ -2,7 +2,7 @@ const API_ROOT = "/api/v1";
 
 export class UnauthorizedError extends Error {}
 
-async function request(path, options = {}) {
+export async function request(path, options = {}) {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 8000);
 

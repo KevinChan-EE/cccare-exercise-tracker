@@ -113,6 +113,11 @@ const STAFF_SESSION_SECONDS = 12 * 60 * 60;
 // A queued command that the tracker has not run within this time is expired,
 // so a Start pressed while the bridge was off never fires minutes later.
 const COMMAND_EXPIRY_SECONDS = 60;
+// The bridge fetches commands about once a second while the Arduino answers.
+// The check-in time is written at most this often, and a tracker counts as
+// online while its last check-in is newer than TRACKER_ONLINE_SECONDS.
+const HEARTBEAT_WRITE_SECONDS = 5;
+const TRACKER_ONLINE_SECONDS = 20;
 
 const STAFF_ACCOUNTS: AccountKind = {
   cookie: STAFF_COOKIE,
@@ -386,7 +391,19 @@ async function fetchDeviceCommands(request: Request, env: Env): Promise<Response
   await requireDevice(request, env, deviceId);
 
   const now = new Date();
-  await expireCommands(env, deviceId, now).run();
+  await env.DB.batch([
+    expireCommands(env, deviceId, now),
+    env.DB
+      .prepare(
+        `UPDATE device_credentials SET last_seen_at = ?
+          WHERE device_id = ? AND (last_seen_at IS NULL OR last_seen_at < ?)`,
+      )
+      .bind(
+        now.toISOString(),
+        deviceId,
+        new Date(now.getTime() - HEARTBEAT_WRITE_SECONDS * 1_000).toISOString(),
+      ),
+  ]);
 
   // One UPDATE claims the commands, so two overlapping polls can never both
   // receive the same command: each command is handed out at most once.
@@ -454,6 +471,160 @@ async function acknowledgeDeviceCommand(
   }
 
   return json({ ok: true, id: commandId, status });
+}
+
+interface PatientTrackerRow {
+  device_id: string;
+  device_name: string;
+  last_seen_at: string | null;
+  session_id: string | null;
+  state: "ready" | "active" | "finished" | null;
+  exercise_index: number | null;
+  exercise_name: string | null;
+  current_reps: number | null;
+  target_reps: number | null;
+  bpm: number | null;
+  elapsed_seconds: number | null;
+  message: string | null;
+  updated_at: string | null;
+}
+
+interface PatientCommandRow {
+  id: string;
+  device_id: string;
+  command: DeviceCommand;
+  status: "pending" | "sent" | "done" | "failed" | "expired";
+  result_message: string | null;
+  created_at: string;
+}
+
+// Live card for each tracker assigned to the signed-in patient, with whether
+// the bridge is checking in and how the patient's latest command went.
+async function patientStatus(env: Env, patient: StaffSessionRow): Promise<Response> {
+  const trackers = await env.DB.prepare(
+    `SELECT pd.device_id, COALESCE(d.display_name, pd.device_id) AS device_name,
+            dc.last_seen_at,
+            ls.workout_session_id AS session_id, ls.state, ls.exercise_index,
+            ls.exercise_name, ls.current_reps, ls.target_reps, ls.bpm,
+            ls.elapsed_seconds, ls.message, ls.updated_at
+       FROM patient_devices pd
+       JOIN device_credentials dc ON dc.device_id = pd.device_id
+       LEFT JOIN devices d ON d.id = pd.device_id
+       LEFT JOIN live_status ls ON ls.device_id = pd.device_id
+      WHERE pd.patient_id = ?
+      ORDER BY pd.assigned_at ASC`,
+  )
+    .bind(patient.id)
+    .all<PatientTrackerRow>();
+
+  const now = new Date();
+  if (trackers.results.length > 0) {
+    await env.DB.batch(trackers.results.map((row) => expireCommands(env, row.device_id, now)));
+  }
+
+  const commands = await env.DB.prepare(
+    `SELECT id, device_id, command, status, result_message, created_at
+       FROM (SELECT *, ROW_NUMBER() OVER (PARTITION BY device_id ORDER BY created_at DESC) AS position
+               FROM device_commands WHERE patient_id = ?)
+      WHERE position = 1`,
+  )
+    .bind(patient.id)
+    .all<PatientCommandRow>();
+  const latestCommand = new Map(commands.results.map((row) => [row.device_id, row]));
+
+  return json({
+    trackers: trackers.results.map((row) => {
+      const command = latestCommand.get(row.device_id);
+      return {
+        deviceId: row.device_id,
+        deviceName: row.device_name,
+        online: row.last_seen_at !== null &&
+          now.getTime() - Date.parse(row.last_seen_at) < TRACKER_ONLINE_SECONDS * 1_000,
+        lastSeenAt: row.last_seen_at,
+        live: row.state
+          ? {
+              sessionId: row.session_id,
+              state: row.state,
+              exerciseIndex: row.exercise_index,
+              exerciseName: row.exercise_name,
+              currentReps: row.current_reps ?? 0,
+              targetReps: row.target_reps ?? 0,
+              bpm: row.bpm,
+              elapsedSeconds: row.elapsed_seconds ?? 0,
+              message: row.message ?? "",
+              updatedAt: row.updated_at,
+            }
+          : null,
+        lastCommand: command
+          ? {
+              id: command.id,
+              command: command.command,
+              status: command.status,
+              message: command.result_message,
+              createdAt: command.created_at,
+            }
+          : null,
+      };
+    }),
+    serverTime: now.toISOString(),
+  });
+}
+
+// A patient's history is every workout on a tracker assigned to them, from
+// the time it was assigned. Workouts from before the assignment stay hidden.
+async function patientWorkouts(
+  request: Request,
+  env: Env,
+  patient: StaffSessionRow,
+): Promise<Response> {
+  const requestedLimit = Number(new URL(request.url).searchParams.get("limit") ?? 50);
+  const limit = Number.isInteger(requestedLimit) ? Math.min(Math.max(requestedLimit, 1), 50) : 50;
+
+  const sessions = await env.DB.prepare(
+    `SELECT ws.id, ws.device_id, COALESCE(d.display_name, ws.device_id) AS device_name,
+            ws.participant_name, ws.started_at, ws.completed_at, ws.status,
+            ws.duration_seconds, ws.average_bpm,
+            COUNT(er.id) AS exercise_count,
+            COALESCE(SUM(er.actual_reps), 0) AS total_reps,
+            COALESCE(SUM(er.target_reps), 0) AS target_reps
+       FROM workout_sessions ws
+       JOIN patient_devices pd ON pd.device_id = ws.device_id AND pd.patient_id = ?
+       LEFT JOIN devices d ON d.id = ws.device_id
+       LEFT JOIN exercise_results er ON er.workout_session_id = ws.id
+      WHERE ws.started_at >= pd.assigned_at
+      GROUP BY ws.id
+      ORDER BY ws.started_at DESC
+      LIMIT ?`,
+  )
+    .bind(patient.id, limit)
+    .all<HistoryRow>();
+
+  const exercisesBySession = new Map<string, ExerciseRow[]>();
+  if (sessions.results.length > 0) {
+    const ids = sessions.results.map((row) => row.id);
+    const exercises = await env.DB.prepare(
+      `SELECT workout_session_id, exercise_index, exercise_name, target_reps, actual_reps, status
+         FROM exercise_results
+        WHERE workout_session_id IN (${ids.map(() => "?").join(", ")})
+        ORDER BY exercise_index ASC`,
+    )
+      .bind(...ids)
+      .all<ExerciseRow & { workout_session_id: string }>();
+    for (const row of exercises.results) {
+      const list = exercisesBySession.get(row.workout_session_id) ?? [];
+      list.push(row);
+      exercisesBySession.set(row.workout_session_id, list);
+    }
+  }
+
+  return json({
+    workouts: sessions.results.map((row) => ({
+      ...mapSession(row, exercisesBySession.get(row.id) ?? []),
+      exerciseCount: Number(row.exercise_count),
+      totalReps: Number(row.total_reps),
+      targetReps: Number(row.target_reps),
+    })),
+  });
 }
 
 function emptyResponse(status = 204): Response {
@@ -1059,6 +1230,12 @@ async function routeApi(request: Request, env: Env): Promise<Response> {
   }
   if (request.method === "POST" && pathname === "/api/v1/patient/commands") {
     return queuePatientCommand(request, env, await requirePatient(request, env));
+  }
+  if (request.method === "GET" && pathname === "/api/v1/patient/status") {
+    return patientStatus(env, await requirePatient(request, env));
+  }
+  if (request.method === "GET" && pathname === "/api/v1/patient/workouts") {
+    return patientWorkouts(request, env, await requirePatient(request, env));
   }
 
   // Tracker command queue, used by the bridge with the tracker's secret.
