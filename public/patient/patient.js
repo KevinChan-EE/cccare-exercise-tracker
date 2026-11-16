@@ -21,6 +21,7 @@ const state = {
   liveStates: new Map(),
   workouts: [],
   trackerHtml: "",
+  shownSeconds: new Map(),
 };
 
 const $ = (selector) => document.querySelector(selector);
@@ -101,6 +102,7 @@ function showSignedOut(message = "") {
   clearInterval(state.timer);
   state.timer = null;
   state.liveStates.clear();
+  state.shownSeconds.clear();
   state.workouts = [];
   if (elements.dialog.open) elements.dialog.close();
   elements.trackerList.innerHTML = "";
@@ -165,8 +167,8 @@ async function loadStatus() {
   if (state.statusLoading || !state.patient) return;
   state.statusLoading = true;
   try {
-    const { trackers } = await api.status();
-    renderTrackers(trackers);
+    const { trackers, serverTime } = await api.status();
+    renderTrackers(trackers, serverTime);
 
     // Refresh history when a workout finishes, so it shows up straight away.
     for (const tracker of trackers) {
@@ -203,7 +205,20 @@ function commandFeedback(command) {
   }
 }
 
-function trackerCard(tracker) {
+// The tracker reports its time every couple of seconds, so the page counts on
+// from the last report. It never goes backwards and stops after 10 seconds
+// without a report.
+function displayedSeconds(live, serverTime) {
+  const sinceReport = Date.parse(serverTime) - Date.parse(live.updatedAt);
+  const extra = Number.isFinite(sinceReport) ? Math.min(Math.max(sinceReport, 0), 10_000) : 0;
+  const seconds = live.elapsedSeconds + Math.floor(extra / 1000);
+  const previous = state.shownSeconds.get(live.sessionId) ?? 0;
+  const shown = Math.max(previous, seconds);
+  state.shownSeconds.set(live.sessionId, shown);
+  return shown;
+}
+
+function trackerCard(tracker, serverTime) {
   const live = tracker.live;
   const liveState = live?.state ?? "ready";
   const active = liveState === "active";
@@ -241,7 +256,7 @@ function trackerCard(tracker) {
       <div class="live-numbers">
         <div><strong>${active ? escapeHtml(live.currentReps) : "–"}</strong><span>of ${active ? escapeHtml(live.targetReps) : "–"} reps</span></div>
         <div><strong>${active && live.bpm ? escapeHtml(live.bpm) : "–"}</strong><span>heart rate (BPM)</span></div>
-        <div><strong>${active || finished ? formatDuration(live.elapsedSeconds) : "00:00"}</strong><span>time</span></div>
+        <div><strong>${active ? formatDuration(displayedSeconds(live, serverTime)) : finished ? formatDuration(live.elapsedSeconds) : "00:00"}</strong><span>time</span></div>
       </div>
 
       <div class="card-progress"><i style="width:${percentage}%"></i></div>
@@ -260,10 +275,10 @@ function trackerCard(tracker) {
     </article>`;
 }
 
-function renderTrackers(trackers) {
+function renderTrackers(trackers, serverTime) {
   elements.noTracker.hidden = trackers.length > 0;
   elements.trackerList.hidden = trackers.length === 0;
-  const html = trackers.map(trackerCard).join("");
+  const html = trackers.map((tracker) => trackerCard(tracker, serverTime)).join("");
   // Redrawing only on change keeps keyboard focus on the buttons.
   if (html !== state.trackerHtml) {
     elements.trackerList.innerHTML = html;
