@@ -94,6 +94,9 @@ const byte MAX_REG_FIFO_WR_PTR = 0x04;
 const byte MAX_REG_FIFO_OVF = 0x05;
 const byte MAX_REG_FIFO_RD_PTR = 0x06;
 const byte MAX_REG_FIFO_DATA = 0x07;
+const byte MAX_REG_MODE_CONFIG = 0x09;
+// Counts how often a sensor had reset itself and was set up again.
+unsigned long sensorRecoveries = 0;
 const byte PULSE_FIFO_DEPTH = 32;
 const byte PULSE_BYTES_PER_SAMPLE = 6;  // Red + IR, 3 bytes each
 const byte PULSE_SAMPLES_PER_READ = 5;  // 30 bytes fits the I2C buffer
@@ -469,6 +472,18 @@ void checkPulseSensorConnection() {
     pulseSensorConnected = false;
     resetPulseAverage();
     Serial.println("Pulse sensor wire disconnected");
+    return;
+  }
+
+  // A split-second power loss (a loose wire moving during exercise) restarts
+  // the sensor in its power-on state: LEDs off, no samples, so the page shows
+  // "No finger" forever even though the sensor still answers. Its mode
+  // register is 0x03 (Red + IR) once set up and 0x00 after a power-on reset.
+  byte mode;
+  if (readPulseRegister(MAX_REG_MODE_CONFIG, mode) && (mode & 0x87) != 0x03) {
+    sensorRecoveries++;
+    Serial.println("Pulse sensor had reset itself (power blip or loose wire); setting it up again");
+    initializePulseSensor();
   }
 }
 
@@ -676,7 +691,26 @@ void checkMpuConnection() {
     mpuConnected = false;
     resetRepDetector();
     Serial.println("MPU sensor wire disconnected");
+    return;
   }
+
+  // After a split-second power loss the MPU restarts asleep (PWR_MGMT_1 bit
+  // 0x40). It still answers but returns frozen readings, so no reps count.
+  byte power;
+  if (readMpuRegister(0x6B, power) && (power & 0x40)) {
+    sensorRecoveries++;
+    Serial.println("MPU sensor had reset itself (power blip or loose wire); waking it again");
+    initializeMpuSensor();
+  }
+}
+
+bool readMpuRegister(byte reg, byte &value) {
+  Wire.beginTransmission(mpuAddress);
+  Wire.write(reg);
+  if (Wire.endTransmission(false) != 0) return false;
+  if (Wire.requestFrom(mpuAddress, (byte)1, (byte)true) != 1) return false;
+  value = Wire.read();
+  return true;
 }
 
 bool readAccelMagnitude(float &magnitude) {
@@ -700,6 +734,25 @@ bool readAccelMagnitude(float &magnitude) {
   int16_t rawX = (Wire.read() << 8) | Wire.read();
   int16_t rawY = (Wire.read() << 8) | Wire.read();
   int16_t rawZ = (Wire.read() << 8) | Wire.read();
+
+  // An awake accelerometer always has a little noise, so 150 identical
+  // readings in a row (about 1.5 s) mean it is stuck. Set it up again.
+  static int16_t lastRawX = 0, lastRawY = 0, lastRawZ = 0;
+  static unsigned int identicalReadings = 0;
+  if (rawX == lastRawX && rawY == lastRawY && rawZ == lastRawZ) {
+    if (++identicalReadings >= 150) {
+      identicalReadings = 0;
+      sensorRecoveries++;
+      Serial.println("MPU readings frozen; setting the sensor up again");
+      initializeMpuSensor();
+      return false;
+    }
+  } else {
+    identicalReadings = 0;
+  }
+  lastRawX = rawX;
+  lastRawY = rawY;
+  lastRawZ = rawZ;
 
   float gX = (rawX / 16384.0) + X_OFFSET;
   float gY = (rawY / 16384.0) + Y_OFFSET;
@@ -743,7 +796,11 @@ void printRepDiagnostics(unsigned long now) {
   Serial.print(" z=");
   Serial.print(lastAxisZ, 2);
   Serial.print(" reps=");
-  Serial.println(repsDone);
+  Serial.print(repsDone);
+  Serial.print(" ir=");
+  Serial.print(irValue);
+  Serial.print(" recoveries=");
+  Serial.println(sensorRecoveries);
 
   diagStartedAt = now;
   diagSamples = 0;
@@ -795,7 +852,15 @@ void sampleAccelerometer() {
         setupDone = true;
         lastRepTime = now;
         stateRevision++;
-        speechText = "Ready. Begin your first rep.";
+        // The start position is checked again after a sensor reconnects, so
+        // the patient may already be part-way through the exercise.
+        if (repsDone == 0) {
+          speechText = "Ready. Begin your first rep.";
+        } else {
+          int repsLeft = targetReps[currentRoutine] - repsDone;
+          speechText = "Ready. Keep going, " + String(repsLeft) +
+                       (repsLeft == 1 ? " rep to go." : " reps to go.");
+        }
         Serial.println("Start position held; counting reps");
       }
     } else {
@@ -1889,6 +1954,79 @@ void maintainWiFi() {
   }
 }
 
+// --- I2C BUS RECOVERY ---
+// The OLED, MPU and pulse sensor share one I2C bus. If a wire flickers in the
+// middle of a transfer, a sensor can be left holding SDA low and the R4's I2C
+// peripheral can stay in an error state, so every later transfer fails until
+// power is removed. Both sensors then show disconnected and never reconnect.
+// When that happens, free the bus by hand and restart the I2C peripheral.
+const unsigned long I2C_TROUBLE_BEFORE_RECOVERY = 4000;  // both sensors down this long
+const unsigned long I2C_SINGLE_TROUBLE_BEFORE_RECOVERY = 15000;  // one sensor down this long
+const unsigned long I2C_RECOVERY_INTERVAL = 10000;
+unsigned long i2cBothDownSince = 0;
+unsigned long i2cOneDownSince = 0;
+unsigned long lastI2cRecovery = 0;
+
+void recoverI2cBus() {
+  Wire.end();
+
+  // Clock SCL up to 9 times so a sensor stuck mid-byte finishes it and
+  // releases SDA. The pull-ups bring the lines high when they are released.
+  pinMode(SDA, INPUT_PULLUP);
+  pinMode(SCL, INPUT_PULLUP);
+  delayMicroseconds(10);
+  for (int i = 0; i < 9 && digitalRead(SDA) == LOW; i++) {
+    pinMode(SCL, OUTPUT);
+    digitalWrite(SCL, LOW);
+    delayMicroseconds(10);
+    pinMode(SCL, INPUT_PULLUP);
+    delayMicroseconds(10);
+  }
+
+  // Send a STOP (SDA rising while SCL is high) so every device resets its
+  // I2C state machine.
+  pinMode(SDA, OUTPUT);
+  digitalWrite(SDA, LOW);
+  delayMicroseconds(10);
+  pinMode(SCL, INPUT_PULLUP);
+  delayMicroseconds(10);
+  pinMode(SDA, INPUT_PULLUP);
+  delayMicroseconds(10);
+
+  Wire.begin();
+  Wire.setClock(400000);  // the speed the pulse sensor set up at startup
+}
+
+void checkI2cBus() {
+  unsigned long now = millis();
+  bool bothDown = !mpuConnected && !pulseSensorConnected;
+  bool oneDown = !mpuConnected || !pulseSensorConnected;
+
+  if (!bothDown) i2cBothDownSince = 0;
+  else if (i2cBothDownSince == 0) i2cBothDownSince = now;
+  if (!oneDown) i2cOneDownSince = 0;
+  else if (i2cOneDownSince == 0) i2cOneDownSince = now;
+  if (!oneDown) return;
+
+  bool due = (bothDown && now - i2cBothDownSince >= I2C_TROUBLE_BEFORE_RECOVERY) ||
+             now - i2cOneDownSince >= I2C_SINGLE_TROUBLE_BEFORE_RECOVERY;
+  if (!due || (lastI2cRecovery != 0 && now - lastI2cRecovery < I2C_RECOVERY_INTERVAL)) return;
+  lastI2cRecovery = now;
+  sensorRecoveries++;
+
+  Serial.print("I2C bus stuck (SDA ");
+  pinMode(SDA, INPUT_PULLUP);
+  Serial.print(digitalRead(SDA) == LOW ? "held low" : "high");
+  Serial.println("); freeing it and restarting the sensors");
+  recoverI2cBus();
+
+  // A working sensor keeps its state; only the lost ones are set up again.
+  if (!mpuConnected && initializeMpuSensor()) Serial.println("MPU sensor back after bus recovery");
+  if (!pulseSensorConnected && initializePulseSensor()) Serial.println("Pulse sensor back after bus recovery");
+  // The screen shares the bus and may have lost its settings too.
+  if (bothDown) display.begin(SSD1306_SWITCHCAPVCC, 0x3C);
+}
+
 void setup() {
   Serial.begin(115200);
   delay(1500);
@@ -1945,6 +2083,7 @@ void setup() {
 void loop() {
   checkPulseSensorConnection();
   checkMpuConnection();
+  checkI2cBus();
   samplePulseSensor();
   sampleAccelerometer();
   samplePulseSensor();
