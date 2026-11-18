@@ -549,6 +549,85 @@ body[data-auth="signed-in"] .login-screen {
   border-radius: 13px;
 }
 
+.shortcut-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+  margin-bottom: 18px;
+}
+
+.shortcut-card {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 16px 18px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: linear-gradient(145deg, rgba(255, 255, 255, 0.035), rgba(255, 255, 255, 0.015));
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.shortcut-card:hover,
+.shortcut-card:focus-visible {
+  border-color: var(--line-strong);
+  background: linear-gradient(145deg, rgba(255, 255, 255, 0.06), rgba(255, 255, 255, 0.025));
+  outline: none;
+}
+
+.shortcut-card.cyan .metric-icon { background: var(--cyan-soft); color: var(--cyan); }
+.shortcut-card.violet .metric-icon { background: var(--violet-soft); color: var(--violet); }
+
+.shortcut-text {
+  display: grid;
+  flex: 1;
+  gap: 2px;
+  min-width: 0;
+}
+
+.shortcut-text strong {
+  font-family: "Manrope", sans-serif;
+  font-size: 1.05rem;
+}
+
+.shortcut-text small {
+  color: var(--muted);
+}
+
+.shortcut-arrow {
+  color: var(--muted);
+  font-size: 1.2rem;
+  transition: transform 0.15s ease, color 0.15s ease;
+}
+
+.shortcut-card:hover .shortcut-arrow {
+  color: var(--text);
+  transform: translateX(3px);
+}
+
+@media (max-width: 510px) {
+  .shortcut-grid {
+    gap: 9px;
+  }
+
+  .shortcut-card {
+    padding: 13px;
+    gap: 10px;
+  }
+
+  .shortcut-card .metric-icon {
+    width: 36px;
+    height: 36px;
+  }
+
+  .shortcut-text small {
+    display: none;
+  }
+}
+
 .metric-card.cyan .metric-icon { background: var(--cyan-soft); color: var(--cyan); }
 .metric-card.pink .metric-icon { background: var(--pink-soft); color: var(--pink); }
 .metric-card.violet .metric-icon { background: var(--violet-soft); color: var(--violet); }
@@ -1511,7 +1590,7 @@ footer span {
 
 .plan-row {
   display: grid;
-  grid-template-columns: 24px minmax(110px, 1fr) auto 170px auto;
+  grid-template-columns: 24px minmax(110px, 1fr) auto auto;
   align-items: center;
   gap: 10px;
   padding: 10px;

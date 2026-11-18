@@ -60,17 +60,17 @@
           </svg>
           <span>Dashboard</span>
         </button>
-        <button class="nav-item" data-view="history" type="button">
-          <svg viewBox="0 0 24 24" aria-hidden="true">
-            <path d="M12 8v5l3 2M3.1 9a9 9 0 1 1 .2 6M3 4v5h5" />
-          </svg>
-          <span>History</span>
-        </button>
         <button class="nav-item" data-view="patients" type="button">
           <svg viewBox="0 0 24 24" aria-hidden="true">
             <path d="M16 19v-1a4 4 0 0 0-4-4H7a4 4 0 0 0-4 4v1M9.5 10a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7ZM21 19v-1a4 4 0 0 0-3-3.9M16 3.1a3.5 3.5 0 0 1 0 6.8" />
           </svg>
           <span>Patients</span>
+        </button>
+        <button class="nav-item" data-view="history" type="button">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M12 8v5l3 2M3.1 9a9 9 0 1 1 .2 6M3 4v5h5" />
+          </svg>
+          <span>History</span>
         </button>
       </nav>
 
@@ -126,6 +126,29 @@
             <div><span id="metric-devices">0</span><small>Registered devices</small></div>
           </article>
         </div>
+
+        <nav class="shortcut-grid" aria-label="Shortcuts">
+          <button class="shortcut-card cyan" type="button" data-go="patients">
+            <span class="metric-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24"><path d="M16 19v-1a4 4 0 0 0-4-4H7a4 4 0 0 0-4 4v1M9.5 10a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7ZM21 19v-1a4 4 0 0 0-3-3.9M16 3.1a3.5 3.5 0 0 1 0 6.8" /></svg>
+            </span>
+            <span class="shortcut-text">
+              <strong>Patients</strong>
+              <small>Profiles, exercise plans and notes</small>
+            </span>
+            <span class="shortcut-arrow" aria-hidden="true">→</span>
+          </button>
+          <button class="shortcut-card violet" type="button" data-go="history">
+            <span class="metric-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24"><path d="M12 8v5l3 2M3.1 9a9 9 0 1 1 .2 6M3 4v5h5" /></svg>
+            </span>
+            <span class="shortcut-text">
+              <strong>History</strong>
+              <small>Every saved workout</small>
+            </span>
+            <span class="shortcut-arrow" aria-hidden="true">→</span>
+          </button>
+        </nav>
 
         <section class="panel live-panel" aria-labelledby="live-title">
           <div class="panel-heading">

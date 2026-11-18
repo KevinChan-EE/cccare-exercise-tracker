@@ -130,6 +130,15 @@ interface PlanExercise {
   style: CountingStyle;
 }
 
+// How the tracker's sensor counts one rep. Curls and presses show up as two
+// movements (lift and lower) that together make one rep. Staff never choose
+// this; it follows from the exercise name, and anything else counts singly.
+const DOUBLE_MOVEMENT_EXERCISES = new Set(["bicep curls", "shoulder press"]);
+
+function countingStyleFor(name: string): CountingStyle {
+  return DOUBLE_MOVEMENT_EXERCISES.has(name.toLowerCase()) ? "double" : "single";
+}
+
 // The tracker's built-in plan, used for patients without their own.
 const DEFAULT_PLAN: PlanExercise[] = [
   { name: "Squats", reps: 12, style: "single" },
@@ -849,11 +858,7 @@ function parsePlan(body: RecordBody): PlanExercise[] {
     if (!Number.isInteger(reps) || reps < 1 || reps > 100) {
       throw new ApiError(400, `${name}: reps must be a whole number from 1 to 100.`);
     }
-    const style = exercise.style;
-    if (style !== "single" && style !== "double") {
-      throw new ApiError(400, `${name}: choose how the tracker counts it.`);
-    }
-    return { name, reps, style };
+    return { name, reps, style: countingStyleFor(name) };
   });
 }
 
