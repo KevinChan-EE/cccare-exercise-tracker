@@ -153,13 +153,20 @@ async function main() {
     (await bad(Array.from({ length: 7 }, (_, i) => ({ name: `Move ${i}`, reps: 5, style: "single" })))) === 400);
   check("an exercise name with symbols is refused", (await bad([{ name: "Squats<3", reps: 5, style: "single" }])) === 400);
   check("0 reps is refused", (await bad([{ name: "Squats", reps: 0, style: "single" }])) === 400);
-  check("an unknown counting style is refused", (await bad([{ name: "Squats", reps: 5, style: "triple" }])) === 400);
+  check("half reps are refused", (await bad([{ name: "Squats", reps: 2.5 }])) === 400);
+
+  // Staff only send names and reps; the counting style follows from the name.
+  const auto = await call("PUT", `/api/v1/patients/${P.id}/plan`, { cookie: staff,
+    body: { exercises: [{ name: "shoulder press", reps: 6 }, { name: "Wall Push-ups", reps: 6, style: "double" }] } });
+  check("the counting style is set from the exercise name",
+    auto.data.plan?.[0]?.style === "double" && auto.data.plan?.[1]?.style === "single", JSON.stringify(auto.data.plan));
 
   const plan = [
     { name: "Lunges", reps: 8, style: "single" },
     { name: "Bicep Curls", reps: 15, style: "double" },
   ];
-  const saved = await call("PUT", `/api/v1/patients/${P.id}/plan`, { cookie: staff, body: { exercises: plan } });
+  const saved = await call("PUT", `/api/v1/patients/${P.id}/plan`, { cookie: staff,
+    body: { exercises: plan.map(({ name, reps }) => ({ name, reps })) } });
   check("staff save a custom plan", saved.status === 200 && saved.data.customPlan === true, JSON.stringify(saved.data));
   profile = await call("GET", `/api/v1/patients/${P.id}`, { cookie: staff });
   check("the profile shows the custom plan", JSON.stringify(profile.data.plan) === JSON.stringify(plan), JSON.stringify(profile.data.plan));

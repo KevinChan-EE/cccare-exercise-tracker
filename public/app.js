@@ -14,12 +14,8 @@ const state = {
   plan: [],
 };
 
-// Exercises the tracker already knows, with how it counts each one.
-const KNOWN_EXERCISES = {
-  "squats": "single",
-  "bicep curls": "double",
-  "shoulder press": "double",
-};
+// Exercise names offered as suggestions in the plan editor.
+const KNOWN_EXERCISES = ["Squats", "Bicep Curls", "Shoulder Press"];
 const MAX_PLAN_EXERCISES = 6;
 
 const elements = {};
@@ -537,17 +533,10 @@ function renderPlan() {
         </label>
         <div class="rep-stepper" role="group" aria-label="Reps for exercise ${index + 1}">
           <button class="step-button" type="button" data-step="-1" aria-label="Remove a rep">−</button>
-          <input data-field="reps" type="number" min="1" max="100" inputmode="numeric" value="${escapeHtml(exercise.reps)}" aria-label="Reps" />
+          <input data-field="reps" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="3" value="${escapeHtml(exercise.reps)}" aria-label="Reps" />
           <button class="step-button" type="button" data-step="1" aria-label="Add a rep">+</button>
           <span class="muted small">reps</span>
         </div>
-        <label class="plan-style">
-          <span class="sr-only">How the tracker counts exercise ${index + 1}</span>
-          <select data-field="style">
-            <option value="single" ${exercise.style === "single" ? "selected" : ""}>Count: 1 movement</option>
-            <option value="double" ${exercise.style === "double" ? "selected" : ""}>Count: lift + lower</option>
-          </select>
-        </label>
         <div class="plan-row-actions">
           <button class="row-button" type="button" data-move="-1" aria-label="Move up" ${index === 0 ? "disabled" : ""}>↑</button>
           <button class="row-button" type="button" data-move="1" aria-label="Move down" ${index === state.plan.length - 1 ? "disabled" : ""}>↓</button>
@@ -556,8 +545,8 @@ function renderPlan() {
       </div>`,
     )
     .join("") +
-    `<datalist id="known-exercises">${Object.keys(KNOWN_EXERCISES)
-      .map((name) => `<option value="${escapeHtml(name.replace(/\b\w/g, (c) => c.toUpperCase()))}"></option>`)
+    `<datalist id="known-exercises">${KNOWN_EXERCISES
+      .map((name) => `<option value="${escapeHtml(name)}"></option>`)
       .join("")}</datalist>`;
   elements.planAdd.disabled = state.plan.length >= MAX_PLAN_EXERCISES;
 }
@@ -569,16 +558,17 @@ function handlePlanInput(event) {
   const field = event.target.dataset.field;
   if (field === "name") {
     exercise.name = event.target.value;
-    // Picking a known exercise also sets how the tracker counts it.
-    const known = KNOWN_EXERCISES[event.target.value.trim().toLowerCase()];
-    if (known && exercise.style !== known) {
-      exercise.style = known;
-      row.querySelector('[data-field="style"]').value = known;
-    }
   } else if (field === "reps") {
-    exercise.reps = Number(event.target.value);
-  } else if (field === "style") {
-    exercise.style = event.target.value;
+    // Whole numbers only: drop anything that is not a digit as it is typed.
+    const digits = event.target.value.replace(/\D/g, "");
+    if (digits !== event.target.value) event.target.value = digits;
+    // When the box is left, settle on a value from 1 to 100.
+    if (event.type === "change") {
+      exercise.reps = Math.min(100, Math.max(1, Number(digits) || 1));
+      event.target.value = exercise.reps;
+    } else {
+      exercise.reps = Number(digits);
+    }
   }
 }
 
@@ -606,7 +596,7 @@ function handlePlanClick(event) {
 
 function addPlanExercise() {
   if (state.plan.length >= MAX_PLAN_EXERCISES) return;
-  state.plan.push({ name: "", reps: 10, style: "single" });
+  state.plan.push({ name: "", reps: 10 });
   renderPlan();
   elements.planRows.querySelector(".plan-row:last-of-type input")?.focus();
 }
@@ -615,7 +605,6 @@ async function savePlan() {
   const exercises = state.plan.map((exercise) => ({
     name: exercise.name.trim(),
     reps: Number(exercise.reps),
-    style: exercise.style,
   }));
   elements.planSave.disabled = true;
   elements.planError.hidden = true;
@@ -714,6 +703,13 @@ function bindEvents() {
   });
 
   document.addEventListener("click", (event) => {
+    const shortcut = event.target.closest("[data-go]");
+    if (shortcut) {
+      switchView(shortcut.dataset.go);
+      window.scrollTo({ top: 0 });
+      return;
+    }
+
     const noteButton = event.target.closest("[data-delete-note-id]");
     if (noteButton) {
       deleteNote(noteButton.dataset.deleteNoteId);

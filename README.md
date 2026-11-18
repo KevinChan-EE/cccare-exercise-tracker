@@ -18,10 +18,10 @@ The dashboard and history require a staff login. The tracker endpoints used by t
 
 ## Multiple patients, one tracker
 
-Up to 10 patients can share a single tracker. Each patient signs in with their own account and sees only the tracker they are assigned to. When a patient presses **Start** on the patient page, their custom exercise plan is sent to the tracker. Staff can:
+Several patients can share a single tracker. Each patient signs in with their own account and sees only the tracker they are assigned to. When a patient presses **Start** on the patient page, their exercise plan is sent to the tracker. Staff can:
 
-- View each patient's profile, custom exercise plan, and workout history
-- Create a custom plan with 1–6 exercises (name, reps, counting style)
+- View each patient's profile, exercise plan, and workout history
+- Set a custom plan with 1–6 exercises (name and whole-number reps)
 - Save notes about a patient's progress
 
 A patient's workout history includes only the workouts they started. Workouts started from the Arduino's local page (without a patient signing in first) have no assigned patient and are not shown in individual patient histories.
@@ -129,16 +129,15 @@ Staff create patient logins and assign trackers from the command line. Add `--re
 
 ### Staff patient profiles
 
-Click a patient in the **Patients** tab to open their profile:
+Open the **Patients** tab (or the **Patients** shortcut on the dashboard) and click a patient to open their profile:
 
-**Exercise plan:** Create a custom exercise routine with 1–6 exercises. For each exercise, set the name, target reps (1–100), and counting style:
+**Exercise plan:** Set a routine of 1–6 exercises. For each one, pick or type a name and set the target reps with the − and + buttons or by typing a whole number from 1 to 100. Exercises can be reordered or removed.
 
-- **Count: 1 movement** — Each press or lift is one rep.
-- **Count: lift + lower** — One rep is a lift and a lower (a full cycle).
+The tracker works out how to count each exercise from its name. Bicep Curls and Shoulder Press count a lift and a lower as one rep, and every other exercise counts each movement as one rep.
 
-When the patient presses **Start** on the patient page, their custom plan is sent to the tracker. The default plan (Squats 12, Bicep Curls 10, Shoulder Press 12) is used if no custom plan is set.
+When the patient presses **Start** on the patient page, their plan is sent to the tracker. The default plan (Squats 12, Bicep Curls 10, Shoulder Press 12) is used if no custom plan is set.
 
-**Notes:** Add timestamped notes about the patient's progress. Notes are signed with the staff member's name and include the date and time.
+**Notes:** Add notes about the patient's progress. Each note shows the staff member's name and the date and time.
 
 **History:** See all workouts the patient has started, with exercise-by-exercise results.
 
@@ -364,7 +363,7 @@ A patient profile includes:
 - Notes: timestamped, staff-signed notes about the patient's progress
 - Workout history: all workouts the patient started, with exercise details
 
-The plan body is `{"exercises": [{name, reps, style}, ...]}` or `{"reset": true}` to use the default.
+The plan body is `{"exercises": [{"name": "Squats", "reps": 12}, ...]}` or `{"reset": true}` to use the default. Reps must be whole numbers from 1 to 100. The response includes each exercise's `style` (`single` or `double`), which the server sets from the name.
 
 ### Start a workout
 
@@ -464,7 +463,7 @@ The `arduino/Arduino_Code_Nov_15_Cloud` sketch talks to the Cloudflare website i
 
 If `DEVICE_SECRET` is left as the placeholder, the sketch turns the direct connection off, the OLED shows `Cloud: bridge mode`, and the laptop bridge works with it as before.
 
-**Exercise plans:** When a patient presses **Start** on the patient page, their custom exercise plan is sent in the Start command. The cloud sketch parses the plan and displays each exercise's name and target reps on the OLED. The local Arduino page (without a patient account) uses the default plan.
+**Exercise plans:** When a patient presses **Start** on the patient page, their exercise plan is sent with the Start command and the cloud sketch runs it. A workout started from the Arduino's own page reuses the last plan the board received, or the default plan after a restart. The bridge sketch ignores plans and always runs the default plan.
 
 **Check sensor timing before relying on it.** Opening a secure connection takes 1 to 3 seconds on the UNO R4 WiFi, and the board cannot read its sensors during that time. The sketch keeps one connection open, reads the sensors while it waits for replies, and re-opens a dropped connection at most every 20 seconds during a workout. Still, compare reps and BPM against the bridge sketch before using it with patients. If reps are missed, use the bridge sketch.
 
