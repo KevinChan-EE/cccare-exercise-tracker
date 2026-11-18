@@ -1,3 +1,9 @@
+import { readFileSync } from "node:fs";
+import { dirname, isAbsolute, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const projectRoot = join(dirname(fileURLToPath(import.meta.url)), "..");
+
 const DEFAULT_EXERCISES = [
   { name: "Squats", targetReps: 12 },
   { name: "Bicep Curls", targetReps: 10 },
@@ -11,7 +17,10 @@ const DEFAULTS = {
   deviceId: "arduino-uno-r4-1",
   deviceName: "Wearable Tracker 01",
   pollIntervalMs: 1000,
+  secretFile: "bridge/device-secret.txt",
 };
+
+const ARDUINO_STATES = { ready: 0, active: 1, finished: 2 };
 
 function printHelp() {
   console.log(`
@@ -24,11 +33,17 @@ Usage:
 Options:
   --arduino-url <url>   Arduino address (default: ${DEFAULTS.arduinoUrl})
   --api-url <url>       Website address (default: ${DEFAULTS.apiUrl})
-  --participant <name>  Participant shown on the dashboard
-  --device-id <id>      Stable ID for this Arduino
+  --participant <name>  Participant shown on the dashboard if the Arduino has no name
+  --device-id <id>      Stable ID for this Arduino (default: ${DEFAULTS.deviceId})
   --device-name <name>  Friendly tracker name
+  --secret-file <path>  File holding this tracker's device secret
+                        (default: ${DEFAULTS.secretFile})
   --poll-ms <number>    Arduino polling interval, minimum 500 ms
   --help                Show this help
+
+The device secret comes from the CCCARE_DEVICE_SECRET environment variable,
+or else from the secret file. Create one with:
+  npm run device:add -- --device-id ${DEFAULTS.deviceId} --save
 
 Example:
   npm run bridge -- --participant "Michael" --arduino-url http://192.168.4.1
@@ -43,6 +58,7 @@ function parseArguments(argumentsList) {
     "--participant": "participantName",
     "--device-id": "deviceId",
     "--device-name": "deviceName",
+    "--secret-file": "secretFile",
     "--poll-ms": "pollIntervalMs",
   };
 
@@ -87,8 +103,34 @@ function parseArguments(argumentsList) {
       ...config,
       arduinoUrl: config.arduinoUrl.replace(/\/+$/, ""),
       apiUrl: config.apiUrl.replace(/\/+$/, ""),
+      deviceSecret: loadDeviceSecret(config),
     },
   };
+}
+
+function loadDeviceSecret(config) {
+  const fromEnvironment = process.env.CCCARE_DEVICE_SECRET?.trim();
+  let secret = fromEnvironment;
+  let source = "the CCCARE_DEVICE_SECRET environment variable";
+
+  if (!secret) {
+    const path = isAbsolute(config.secretFile) ? config.secretFile : join(projectRoot, config.secretFile);
+    source = path;
+    try {
+      secret = readFileSync(path, "utf8").trim();
+    } catch {
+      throw new Error(
+        `No device secret found in ${path}.\n` +
+          `  Create one with: npm run device:add -- --device-id ${config.deviceId} --save\n` +
+          "  Use --remote as well when the bridge sends to the Cloudflare website.",
+      );
+    }
+  }
+
+  if (!/^[0-9a-f]{64}$/i.test(secret)) {
+    throw new Error(`The device secret in ${source} must be 64 hexadecimal characters.`);
+  }
+  return secret.toLowerCase();
 }
 
 function integerOr(value, fallback = 0) {
@@ -99,6 +141,35 @@ function integerOr(value, fallback = 0) {
 function bpmOrNull(value) {
   const parsed = integerOr(value, 0);
   return parsed >= 20 && parsed <= 255 ? parsed : null;
+}
+
+// Current sketches return JSON from /data.
+function parseArduinoJson(payload) {
+  const workoutState = ARDUINO_STATES[payload.state];
+  if (workoutState === undefined) {
+    throw new Error(`Arduino returned an unknown workout state: ${payload.state}.`);
+  }
+
+  return {
+    workoutState,
+    sessionId: String(payload.sessionId ?? "").trim() || null,
+    participantName: String(payload.participantName ?? "").trim(),
+    currentReps: integerOr(payload.currentReps),
+    bpm: bpmOrNull(payload.bpm),
+    targetReps: integerOr(payload.targetReps),
+    exerciseName: String(payload.exerciseName ?? "").trim(),
+    message: "",
+    elapsedSeconds: integerOr(payload.elapsedSeconds),
+    averageBpm: bpmOrNull(payload.averageBpm),
+    endedEarly: payload.endedEarly === true ? true : null,
+    speechText: String(payload.speechText ?? "").trim(),
+    history: Array.isArray(payload.exercises)
+      ? payload.exercises.map((exercise) => ({
+          actualReps: integerOr(exercise?.actualReps),
+          targetReps: integerOr(exercise?.targetReps),
+        }))
+      : [],
+  };
 }
 
 function parseHistory(value) {
@@ -115,14 +186,15 @@ function parseHistory(value) {
     });
 }
 
-function parseArduinoData(payload) {
+// Older sketches returned one pipe-separated line from /data.
+function parsePipeData(payload) {
   const line = payload
     .split(/\r?\n/)
     .map((candidate) => candidate.trim())
     .find((candidate) => /^[012]\|/.test(candidate));
 
   if (!line) {
-    throw new Error("Arduino response was not the expected pipe-separated /data format.");
+    throw new Error("Arduino /data was neither JSON nor the older pipe-separated format.");
   }
 
   const parts = line.split("|");
@@ -130,13 +202,10 @@ function parseArduinoData(payload) {
     throw new Error(`Arduino /data returned ${parts.length} fields; expected at least 10.`);
   }
 
-  const workoutState = integerOr(parts[0], -1);
-  if (![0, 1, 2].includes(workoutState)) {
-    throw new Error(`Arduino returned an unknown workout state: ${parts[0]}.`);
-  }
-
   return {
-    workoutState,
+    workoutState: integerOr(parts[0], -1),
+    sessionId: null,
+    participantName: "",
     currentReps: integerOr(parts[1]),
     bpm: bpmOrNull(parts[2]),
     targetReps: integerOr(parts[3]),
@@ -144,9 +213,20 @@ function parseArduinoData(payload) {
     message: parts[5].trim(),
     elapsedSeconds: integerOr(parts[6]),
     averageBpm: bpmOrNull(parts[7]),
+    endedEarly: null,
     speechText: parts[8].trim(),
     history: parseHistory(parts.slice(9).join("|")),
   };
+}
+
+function parseArduinoData(text) {
+  let payload;
+  try {
+    payload = JSON.parse(text);
+  } catch {
+    return parsePipeData(text);
+  }
+  return parseArduinoJson(payload);
 }
 
 async function fetchWithTimeout(url, options = {}, timeoutMs = 4000) {
@@ -178,17 +258,22 @@ async function readArduino(config) {
 }
 
 async function apiRequest(config, path, method = "GET", body) {
+  const headers = { Authorization: `Bearer ${config.deviceSecret}` };
+  if (body) headers["Content-Type"] = "application/json";
+
   const response = await fetchWithTimeout(
     `${config.apiUrl}${path}`,
-    {
-      method,
-      headers: body ? { "Content-Type": "application/json" } : undefined,
-      body: body ? JSON.stringify(body) : undefined,
-    },
+    { method, headers, body: body ? JSON.stringify(body) : undefined },
     8000,
   );
 
   const data = await response.json().catch(() => ({}));
+  if (response.status === 401) {
+    throw new Error(
+      `Website rejected the device secret for "${config.deviceId}". ` +
+        "Check the secret file, or create a new secret with npm run device:add.",
+    );
+  }
   if (!response.ok) {
     throw new Error(data.error || `Website API returned HTTP ${response.status}.`);
   }
@@ -204,6 +289,7 @@ function formatDuration(totalSeconds) {
 function createTrackingState() {
   return {
     sessionId: null,
+    arduinoSessionId: null,
     sequence: 0,
     currentExerciseIndex: 0,
     exercises: DEFAULT_EXERCISES.map((exercise, exerciseIndex) => ({
@@ -251,15 +337,21 @@ function applyArduinoData(tracking, data) {
   tracking.lastElapsedSeconds = Math.max(tracking.lastElapsedSeconds, data.elapsedSeconds);
 }
 
-async function beginCloudWorkout(config, tracking) {
+async function beginCloudWorkout(config, tracking, data) {
+  // Reusing the Arduino's session ID means a restarted bridge continues the
+  // same cloud workout instead of starting a second one.
   const result = await apiRequest(config, "/api/v1/workouts/start", "POST", {
     deviceId: config.deviceId,
     deviceName: config.deviceName,
-    participantName: config.participantName,
+    participantName: data.participantName || config.participantName,
+    ...(data.sessionId ? { sessionId: data.sessionId } : {}),
   });
   tracking.sessionId = result.workout.id;
-  tracking.sequence = 0;
-  console.log(`[Workout] Cloud session started: ${tracking.sessionId}`);
+  tracking.arduinoSessionId = data.sessionId;
+  if (!result.reused) tracking.sequence = 0;
+  console.log(
+    `[Workout] Cloud session ${result.reused ? "resumed" : "started"}: ${tracking.sessionId}`,
+  );
 }
 
 async function sendLiveUpdate(config, tracking, data) {
@@ -275,7 +367,7 @@ async function sendLiveUpdate(config, tracking, data) {
     targetReps: exercise.targetReps,
     bpm: data.bpm,
     elapsedSeconds: data.elapsedSeconds,
-    sequence: tracking.sequence,
+    sequence: Math.max(tracking.sequence, data.elapsedSeconds),
     message: data.message || data.speechText || "Workout in progress",
   });
 
@@ -296,7 +388,7 @@ async function completeCloudWorkout(config, tracking, data) {
   const allCompleted = tracking.exercises.every(
     (exercise) => exercise.actualReps >= exercise.targetReps,
   );
-  const status = allCompleted ? "completed" : "ended_early";
+  const status = (data.endedEarly ?? !allCompleted) ? "ended_early" : "completed";
 
   await apiRequest(config, "/api/v1/workouts/complete", "POST", {
     deviceId: config.deviceId,
@@ -320,19 +412,61 @@ async function completeCloudWorkout(config, tracking, data) {
   tracking.sessionId = null;
 }
 
-function connectionErrorMessage(config, error) {
-  const detail = error instanceof Error ? error.message : String(error);
-  return (
-    `[Connection] ${detail}\n` +
-    `  Arduino expected at: ${config.arduinoUrl}\n` +
-    `  Website expected at: ${config.apiUrl}`
+// The Arduino accepts up to 40 letters, numbers, spaces, hyphens,
+// apostrophes and periods, and rejects the whole Start otherwise.
+function arduinoSafeName(name) {
+  return String(name ?? "")
+    .replace(/[^A-Za-z0-9 '.-]/g, "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 40)
+    .trim();
+}
+
+async function forwardCommand(config, command) {
+  let url = `${config.arduinoUrl}/api/commands/${command.command}?t=${Date.now()}`;
+  const name = command.command === "start" ? arduinoSafeName(command.participantName) : "";
+  if (name) url += `&name=${encodeURIComponent(name)}`;
+
+  try {
+    const response = await fetchWithTimeout(url, { method: "POST" }, 4000);
+    const result = await response.json().catch(() => ({}));
+    if (response.ok && result.ok === true) {
+      return { status: "done", message: result.message || "Done." };
+    }
+    return { status: "failed", message: result.message || `Arduino returned HTTP ${response.status}.` };
+  } catch (error) {
+    return { status: "failed", message: error instanceof Error ? error.message : String(error) };
+  }
+}
+
+async function relayCommands(config, workoutState) {
+  // Reporting the board's state lets the website close a workout the board lost.
+  const state = Object.keys(ARDUINO_STATES).find((name) => ARDUINO_STATES[name] === workoutState) ?? "";
+  const { commands } = await apiRequest(
+    config,
+    `/api/v1/device/commands?deviceId=${encodeURIComponent(config.deviceId)}&state=${state}`,
   );
+
+  for (const command of commands ?? []) {
+    const outcome = await forwardCommand(config, command);
+    await apiRequest(config, `/api/v1/device/commands/${encodeURIComponent(command.id)}/ack`, "POST", {
+      deviceId: config.deviceId,
+      status: outcome.status,
+      message: outcome.message.slice(0, 160),
+    });
+    console.log(
+      `[Command] ${command.command}${command.participantName ? ` for ${command.participantName}` : ""}: ` +
+        `${outcome.status} (${outcome.message})`,
+    );
+  }
 }
 
 async function runBridge(config) {
   console.log("CCCARE Arduino bridge");
   console.log(`Arduino:    ${config.arduinoUrl}`);
   console.log(`Website:    ${config.apiUrl}`);
+  console.log(`Tracker:    ${config.deviceId}`);
   console.log(`Participant: ${config.participantName}`);
   console.log("Press Ctrl+C to stop.\n");
 
@@ -341,9 +475,24 @@ async function runBridge(config) {
 
   let tracking = createTrackingState();
   let previousArduinoState = null;
-  let lastConnectionError = "";
-  let lastConnectionErrorAt = 0;
   let stopped = false;
+  const lastErrors = new Map();
+
+  function reportError(kind, message) {
+    const now = Date.now();
+    const previous = lastErrors.get(kind);
+    if (!previous || previous.message !== message || now - previous.at >= 10_000) {
+      console.error(message);
+      lastErrors.set(kind, { message, at: now });
+    }
+  }
+
+  function clearError(kind, restoredMessage) {
+    if (lastErrors.has(kind)) {
+      console.log(restoredMessage);
+      lastErrors.delete(kind);
+    }
+  }
 
   process.on("SIGINT", () => {
     stopped = true;
@@ -352,26 +501,34 @@ async function runBridge(config) {
 
   while (!stopped) {
     const pollStartedAt = Date.now();
+    let arduinoReachable = false;
 
     try {
       const data = await readArduino(config);
-      if (lastConnectionError) {
-        console.log("[Arduino] Connection restored.");
-        lastConnectionError = "";
-      }
+      arduinoReachable = true;
+      clearError("arduino", "[Arduino] Connection restored.");
 
       if (data.workoutState === 0) {
+        // Ready with a workout still open means the board reset mid-workout.
+        // Close it, or the website keeps showing it active and blocks Start.
+        if (tracking.sessionId) {
+          await completeCloudWorkout(config, tracking, { ...data, endedEarly: true, averageBpm: null, elapsedSeconds: 0 });
+          console.log("[Arduino] Board went back to Ready during a workout (it may have restarted).");
+        }
         if (previousArduinoState !== 0) {
-          console.log(`[Arduino] Ready. Start the workout at ${config.arduinoUrl}`);
+          console.log("[Arduino] Ready. Start the workout from the patient page or the Arduino page.");
         }
       } else if (data.workoutState === 1) {
-        if (previousArduinoState !== 1) {
+        const newSession =
+          previousArduinoState !== 1 ||
+          (data.sessionId && tracking.arduinoSessionId && data.sessionId !== tracking.arduinoSessionId);
+        if (newSession) {
           tracking = createTrackingState();
           console.log("[Arduino] Active workout detected.");
         }
 
         applyArduinoData(tracking, data);
-        if (!tracking.sessionId) await beginCloudWorkout(config, tracking);
+        if (!tracking.sessionId) await beginCloudWorkout(config, tracking, data);
         await sendLiveUpdate(config, tracking, data);
       } else if (data.workoutState === 2) {
         applyArduinoData(tracking, data);
@@ -384,12 +541,21 @@ async function runBridge(config) {
 
       previousArduinoState = data.workoutState;
     } catch (error) {
-      const message = connectionErrorMessage(config, error);
-      const now = Date.now();
-      if (message !== lastConnectionError || now - lastConnectionErrorAt >= 10_000) {
-        console.error(message);
-        lastConnectionError = message;
-        lastConnectionErrorAt = now;
+      const detail = error instanceof Error ? error.message : String(error);
+      reportError(
+        "arduino",
+        `[Connection] ${detail}\n  Arduino expected at: ${config.arduinoUrl}\n  Website expected at: ${config.apiUrl}`,
+      );
+    }
+
+    // Commands are only fetched while the Arduino answers. Otherwise they stay
+    // queued and expire after 60 seconds instead of running late.
+    if (arduinoReachable && !stopped) {
+      try {
+        await relayCommands(config, previousArduinoState);
+        clearError("commands", "[Command] Command queue reachable again.");
+      } catch (error) {
+        reportError("commands", `[Command] ${error instanceof Error ? error.message : error}`);
       }
     }
 

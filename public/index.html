@@ -5,14 +5,40 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta
       name="description"
-      content="CCCARE exercise tracking dashboard and Arduino data simulator"
+      content="CCCARE staff exercise tracking dashboard"
     />
     <title>CCCARE Exercise Tracker</title>
     <link rel="stylesheet" href="/styles.css" />
   </head>
-  <body>
+  <body data-auth="checking">
     <div class="ambient ambient-one"></div>
     <div class="ambient ambient-two"></div>
+
+    <main id="login-screen" class="login-screen" aria-labelledby="login-title">
+      <section class="panel login-card">
+        <span class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 42 42" role="img">
+            <path d="M7 22h7l3-8 6 17 4-9h8" />
+          </svg>
+        </span>
+        <p class="eyebrow">CCCARE staff</p>
+        <h1 id="login-title">Sign in</h1>
+        <p class="login-subtitle">Sign in with your staff account to view patient workouts.</p>
+
+        <form id="login-form" class="login-form" novalidate>
+          <label>
+            Username
+            <input id="login-username" name="username" autocomplete="username" maxlength="80" required />
+          </label>
+          <label>
+            Password
+            <input id="login-password" name="password" type="password" autocomplete="current-password" maxlength="200" required />
+          </label>
+          <p id="login-error" class="login-error" role="alert" hidden></p>
+          <button id="login-submit" class="button button-primary button-large" type="submit">Sign in</button>
+        </form>
+      </section>
+    </main>
 
     <header class="topbar">
       <a class="brand" href="#dashboard" aria-label="CCCARE dashboard">
@@ -40,22 +66,25 @@
           </svg>
           <span>History</span>
         </button>
-        <button class="nav-item" data-view="simulator" type="button">
+        <button class="nav-item" data-view="patients" type="button">
           <svg viewBox="0 0 24 24" aria-hidden="true">
-            <rect x="5" y="3" width="14" height="18" rx="3" />
-            <path d="M9 7h6M9 17h6M8 12h1m3 0h1m3 0h1" />
+            <path d="M16 19v-1a4 4 0 0 0-4-4H7a4 4 0 0 0-4 4v1M9.5 10a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7ZM21 19v-1a4 4 0 0 0-3-3.9M16 3.1a3.5 3.5 0 0 1 0 6.8" />
           </svg>
-          <span>Simulator</span>
+          <span>Patients</span>
         </button>
       </nav>
 
-      <div id="connection-pill" class="connection-pill checking" role="status">
-        <span class="status-dot"></span>
-        <span id="connection-label">Connecting</span>
+      <div class="topbar-actions">
+        <div id="connection-pill" class="connection-pill checking" role="status">
+          <span class="status-dot"></span>
+          <span id="connection-label">Connecting</span>
+        </div>
+        <span id="staff-name" class="staff-name"></span>
+        <button id="logout-button" class="button button-secondary button-small" type="button">Sign out</button>
       </div>
     </header>
 
-    <main class="page-shell">
+    <main id="app-shell" class="page-shell">
       <section id="view-dashboard" class="view active" aria-labelledby="dashboard-title">
         <div class="page-heading">
           <div>
@@ -112,8 +141,7 @@
               <svg viewBox="0 0 48 48"><rect x="10" y="5" width="28" height="38" rx="7" /><path d="M18 13h12M18 34h12M16 24h5l3-7 5 14 3-7h4" /></svg>
             </span>
             <h3>No tracker data yet</h3>
-            <p>Open the simulator to create your first demonstration workout.</p>
-            <button class="button button-primary" data-go-to="simulator" type="button">Open simulator</button>
+            <p>Tracker cards appear here once a connected device starts a workout.</p>
           </div>
         </section>
       </section>
@@ -123,7 +151,7 @@
           <div>
             <p class="eyebrow">Saved sessions</p>
             <h1 id="history-title">Workout history</h1>
-            <p>Review every simulated or connected workout.</p>
+            <p>Review or delete saved patient workout sessions.</p>
           </div>
           <button id="refresh-history" class="button button-secondary" type="button">
             <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -144,7 +172,7 @@
                   <th>Reps</th>
                   <th>Duration</th>
                   <th>Avg. BPM</th>
-                  <th><span class="sr-only">View details</span></th>
+                  <th><span class="sr-only">Actions</span></th>
                 </tr>
               </thead>
               <tbody id="history-body"></tbody>
@@ -152,112 +180,108 @@
           </div>
           <div id="history-empty" class="empty-state compact">
             <h3>No workouts recorded</h3>
-            <p>Complete a simulator workout and it will appear here.</p>
+            <p>Completed tracker workouts will appear here.</p>
           </div>
         </section>
       </section>
 
-      <section id="view-simulator" class="view" aria-labelledby="simulator-title">
-        <div class="page-heading simulator-heading">
+      <section id="view-patients" class="view" aria-labelledby="patients-title">
+        <div class="page-heading">
           <div>
-            <p class="eyebrow">No Arduino required</p>
-            <h1 id="simulator-title">Arduino simulator</h1>
-            <p>Generate the same information that the physical tracker will send later.</p>
+            <p class="eyebrow">Patient accounts</p>
+            <h1 id="patients-title">Patients</h1>
+            <p>Open a patient to change their exercise plan, add notes, and review their workouts.</p>
           </div>
-          <span class="prototype-badge">Prototype tool</span>
+          <button id="refresh-patients" class="button button-secondary" type="button">Refresh</button>
         </div>
 
-        <div class="simulator-layout">
-          <section class="panel setup-card" aria-labelledby="setup-title">
-            <div class="panel-heading simple">
+        <section class="panel history-panel">
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Patient</th>
+                  <th>Tracker</th>
+                  <th>Plan</th>
+                  <th>Workouts</th>
+                  <th>Last workout</th>
+                  <th><span class="sr-only">Open</span></th>
+                </tr>
+              </thead>
+              <tbody id="patients-body"></tbody>
+            </table>
+          </div>
+          <div id="patients-empty" class="empty-state compact">
+            <h3>No patients yet</h3>
+            <p>Create patient logins with <code>npm run patient:add</code>.</p>
+          </div>
+        </section>
+      </section>
+
+      <section id="view-patient" class="view" aria-labelledby="patient-title">
+        <div class="page-heading">
+          <div>
+            <button id="back-to-patients" class="text-button" type="button">← All patients</button>
+            <h1 id="patient-title">Patient</h1>
+            <p id="patient-subtitle"></p>
+          </div>
+        </div>
+
+        <div class="profile-grid">
+          <section class="panel profile-panel" aria-labelledby="plan-title">
+            <div class="panel-heading">
               <div>
-                <p class="step-label">Step 1</p>
-                <h2 id="setup-title">Demo setup</h2>
+                <h2 id="plan-title">Exercise plan</h2>
+                <p id="plan-status" class="muted"></p>
               </div>
-              <span id="sim-status-badge" class="status-badge ready">Ready</span>
             </div>
-
-            <div class="form-grid">
-              <label>
-                Participant name
-                <input id="sim-participant" value="Michael" maxlength="80" />
-              </label>
-              <label>
-                Device name
-                <input id="sim-device-name" value="Wrist Tracker 01" maxlength="80" />
-              </label>
-              <label class="full-width">
-                Device ID
-                <input id="sim-device-id" value="demo-device-1" maxlength="100" />
-              </label>
+            <p class="muted small">The tracker uses this plan when the patient presses Start on their page. Up to 6 exercises.</p>
+            <div id="plan-rows" class="plan-rows"></div>
+            <div class="plan-actions">
+              <button id="plan-add" class="button button-secondary button-small" type="button">+ Add exercise</button>
+              <button id="plan-reset" class="button button-secondary button-small" type="button">Use default plan</button>
+              <button id="plan-save" class="button button-primary button-small" type="button">Save plan</button>
             </div>
-
-            <div class="divider"></div>
-
-            <div class="sim-actions initial-actions">
-              <button id="sim-start" class="button button-primary button-large" type="button">
-                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 7 8 5-8 5V7Z" /></svg>
-                Start manually
-              </button>
-              <button id="sim-auto" class="button button-accent button-large" type="button">
-                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7L8 5ZM4 5v14" /></svg>
-                Run automatic demo
-              </button>
-            </div>
-            <p class="helper-text">Automatic demo counts each rep and finishes all three exercises.</p>
+            <p id="plan-error" class="login-error" role="alert" hidden></p>
           </section>
 
-          <section class="panel device-preview" aria-labelledby="device-preview-title">
-            <div class="panel-heading simple preview-heading">
-              <div>
-                <p class="step-label">Step 2</p>
-                <h2 id="device-preview-title">Virtual tracker</h2>
-              </div>
-              <span id="sim-upload-state" class="upload-state"><i></i> Waiting</span>
+          <section class="panel profile-panel" aria-labelledby="notes-title">
+            <div class="panel-heading">
+              <div><h2 id="notes-title">Notes</h2></div>
             </div>
-
-            <div class="virtual-device">
-              <div class="device-topline"><span>CCCARE</span><span id="sim-device-clock">00:00</span></div>
-              <div class="device-screen">
-                <p id="screen-label">READY TO WORKOUT</p>
-                <strong id="screen-exercise">Connect simulator</strong>
-                <div class="screen-data">
-                  <span><b id="screen-reps">0/12</b><small>REPS</small></span>
-                  <span><b id="screen-bpm">--</b><small>BPM</small></span>
-                </div>
-                <div class="screen-progress"><i id="screen-progress-bar"></i></div>
-              </div>
-              <div class="device-button" aria-hidden="true"></div>
-            </div>
-
-            <label class="bpm-control" for="sim-bpm">
-              <span>Simulated heart rate <strong><span id="sim-bpm-value">82</span> BPM</strong></span>
-              <input id="sim-bpm" type="range" min="55" max="150" value="82" />
-            </label>
-
-            <div class="workout-controls">
-              <button id="sim-add-rep" class="button button-primary" type="button" disabled>+ Add rep</button>
-              <button id="sim-skip" class="button button-secondary" type="button" disabled>Skip exercise</button>
-              <button id="sim-finish" class="button button-danger" type="button" disabled>Finish early</button>
-            </div>
-          </section>
-
-          <section class="panel plan-card" aria-labelledby="plan-title">
-            <div class="panel-heading simple">
-              <div>
-                <p class="step-label">Workout plan</p>
-                <h2 id="plan-title">Today’s exercises</h2>
-              </div>
-              <span id="plan-total">34 reps</span>
-            </div>
-            <ol id="sim-plan" class="exercise-plan"></ol>
-            <div id="sim-complete-box" class="complete-box" hidden>
-              <span aria-hidden="true">✓</span>
-              <div><strong>Workout saved</strong><p>View the final results in workout history.</p></div>
-              <button class="button button-secondary" data-go-to="history" type="button">View history</button>
-            </div>
+            <form id="note-form" class="note-form">
+              <label class="sr-only" for="note-text">New note</label>
+              <textarea id="note-text" maxlength="2000" rows="3" placeholder="Add a note about this patient"></textarea>
+              <button class="button button-primary button-small" type="submit">Add note</button>
+            </form>
+            <div id="notes-list" class="notes-list"></div>
           </section>
         </div>
+
+        <section class="panel history-panel" aria-labelledby="patient-history-title">
+          <div class="panel-heading">
+            <div><h2 id="patient-history-title">Workout history</h2></div>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Date</th>
+                  <th>Status</th>
+                  <th>Reps</th>
+                  <th>Duration</th>
+                  <th>Avg. BPM</th>
+                  <th><span class="sr-only">Details</span></th>
+                </tr>
+              </thead>
+              <tbody id="patient-history-body"></tbody>
+            </table>
+          </div>
+          <div id="patient-history-empty" class="empty-state compact">
+            <h3>No workouts yet</h3>
+            <p>Workouts this patient starts will appear here.</p>
+          </div>
+        </section>
       </section>
     </main>
 

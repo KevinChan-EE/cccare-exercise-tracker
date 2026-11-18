@@ -1,6 +1,6 @@
 # CCCARE Exercise Tracker
 
-A public school-project prototype for viewing live exercise tracker data and saved workout history. The project can be built and demonstrated without physical hardware by using its included Arduino simulator.
+A school-project prototype that lets CCCARE staff sign in and view live exercise tracker data and saved patient workout history.
 
 ## Included features
 
@@ -8,21 +8,33 @@ A public school-project prototype for viewing live exercise tracker data and sav
 - Current exercise, reps, estimated BPM, timer, and encouragement message
 - Daily totals for workouts and reps
 - Saved workout history and exercise-level details
-- Interactive manual simulator
-- Automatic full-workout demonstration
+- Staff login screen (username and password)
+- Staff can delete a patient's workout session from history or the workout details window
 - JSON API ready for a direct Arduino connection or a laptop bridge
 - Cloudflare D1 SQL database
 - Responsive phone, tablet, and desktop interface
 
-There is intentionally no login or device authentication in this demonstration version.
+The dashboard and history require a staff login. The tracker endpoints used by the Arduino bridge (`start`, `update`, `complete`) need the tracker's device secret instead (see **Device secret** below).
+
+## Multiple patients, one tracker
+
+Up to 10 patients can share a single tracker. Each patient signs in with their own account and sees only the tracker they are assigned to. When a patient presses **Start** on the patient page, their custom exercise plan is sent to the tracker. Staff can:
+
+- View each patient's profile, custom exercise plan, and workout history
+- Create a custom plan with 1–6 exercises (name, reps, counting style)
+- Save notes about a patient's progress
+
+A patient's workout history includes only the workouts they started. Workouts started from the Arduino's local page (without a patient signing in first) have no assigned patient and are not shown in individual patient histories.
+
+When one patient's workout is in progress, other patients see the tracker as `in_use` and cannot start until it finishes.
 
 ## Architecture
 
 ```text
-Simulator ───────┐
-Arduino HTTPS ───┼──▶ Cloudflare Worker API ──▶ D1 database
-Laptop bridge ───┘             │
-                               └──▶ Public dashboard
+Arduino HTTPS ───┐
+Laptop bridge ───┴──▶ Cloudflare Worker API ──▶ D1 database
+                               │
+                               └──▶ Staff dashboard (login required)
 ```
 
 All future data sources use the same API, so connecting the Arduino will not require redesigning the website.
@@ -34,12 +46,15 @@ cccare-exercise-tracker/
 ├── bridge/
 │   └── arduino-bridge.mjs   Existing-sketch Arduino-to-API bridge
 ├── migrations/
-│   └── 0001_initial.sql    D1 database tables and indexes
+│   ├── 0001_initial.sql    D1 database tables and indexes
+│   └── 0002_staff_auth.sql Staff accounts and login sessions
 ├── public/
 │   ├── api.js              Browser API client
-│   ├── app.js              Dashboard, history, and simulator behavior
+│   ├── app.js              Login, dashboard, and history behavior
 │   ├── index.html          Website structure
 │   └── styles.css          Responsive interface
+├── scripts/
+│   └── staff-account.mjs   Create a staff login or reset its password
 ├── src/
 │   └── index.ts            Cloudflare Worker API
 ├── package.json
@@ -54,25 +69,95 @@ You only need Node.js 20 or newer. A Cloudflare account is not needed for local 
 ```bash
 npm install
 npm run db:migrate:local
+npm run staff:add -- --username nurse.kim --name "Nurse Kim"
 npm run dev
 ```
 
-Wrangler prints a local address, normally `http://localhost:8787`. Open that address in a browser.
+`staff:add` asks for the new staff member's password twice (at least 8 characters).
 
-### Demonstrate a workout
+Wrangler prints a local address, normally `http://localhost:8787`. Open that address in a browser and sign in with the staff account.
 
-1. Open **Simulator**.
-2. Keep the sample participant and device values or enter your own.
-3. Select **Run automatic demo**.
-4. Watch the dashboard update as reps are generated.
-5. Open **History** after the workout finishes.
-6. Select the arrow on the workout row to view all exercise results.
+### Staff accounts
 
-You can instead select **Start manually**, adjust the BPM slider, and use **Add rep**, **Skip exercise**, or **Finish early**.
+| Task | Command |
+| --- | --- |
+| Add a staff login (local) | `npm run staff:add -- --username nurse.kim --name "Nurse Kim"` |
+| Add a staff login (cloud) | `npm run staff:add -- --username nurse.kim --name "Nurse Kim" --remote` |
+| Reset a password | Run the same command again with the same username. This also signs that account out everywhere. |
+
+Usernames can contain letters, numbers, dots, dashes, and underscores, and are not case-sensitive. A login lasts 12 hours. **Sign out** in the top bar ends it immediately.
+
+### Delete a patient session
+
+1. Open **History**.
+2. Select the red trash button on the session row, or open the session with the arrow and select **Delete session**.
+3. Confirm the prompt.
+
+Deleting a session permanently removes it and its exercise results. It cannot be undone.
+
+### Patient page
+
+Patients sign in at `/patient` (for example `http://localhost:8787/patient`) with their own username and password. They see only the tracker assigned to them:
+
+- A live card with the current exercise, reps, heart rate and time, plus **Start**, **Skip** and **End** buttons. A button press reaches the Arduino through the laptop bridge, usually within 2 seconds, and the card shows whether the Arduino accepted it.
+- **Tracker offline** when the bridge has not checked in for 20 seconds, either because it is stopped or because it cannot reach the Arduino. The buttons are switched off while offline.
+- Their past workouts, with each exercise's reps. History covers every workout on their tracker from the time it was assigned to them.
+
+### Patient accounts
+
+Staff create patient logins and assign trackers from the command line. Add `--remote` to any of these for the Cloudflare database.
+
+| Task | Command |
+| --- | --- |
+| Add a patient with a tracker | `npm run patient:add -- --username jane.doe --name "Jane Doe" --device-id arduino-uno-r4-1` |
+| Reset a password | Run the same command again with the same username. This also signs the patient out everywhere. |
+| Assign another tracker | `npm run patient:add -- --username jane.doe --device-id arduino-uno-r4-2 --no-password` |
+| Remove a tracker | `npm run patient:add -- --username jane.doe --unassign arduino-uno-r4-1 --no-password` |
+| Rename without changing the password | `npm run patient:add -- --username jane.doe --name "Jane Smith" --no-password` |
+| List patients and their trackers | `npm run patient:add -- --list` |
+
+`patient:add` asks for the password twice (at least 8 characters). A tracker needs a device secret from `npm run device:add` before it can be assigned. A patient's history starts from the time the tracker was assigned to them.
+
+**Test patients on the live Cloudflare site:** 10 patients share the tracker `arduino-uno-r4-1`:
+
+| Username | Password |
+| --- | --- |
+| patient1 | patient1password |
+| patient2 | patient2password |
+| ... | ... |
+| patient10 | patient10password |
+
+### Staff patient profiles
+
+Click a patient in the **Patients** tab to open their profile:
+
+**Exercise plan:** Create a custom exercise routine with 1–6 exercises. For each exercise, set the name, target reps (1–100), and counting style:
+
+- **Count: 1 movement** — Each press or lift is one rep.
+- **Count: lift + lower** — One rep is a lift and a lower (a full cycle).
+
+When the patient presses **Start** on the patient page, their custom plan is sent to the tracker. The default plan (Squats 12, Bicep Curls 10, Shoulder Press 12) is used if no custom plan is set.
+
+**Notes:** Add timestamped notes about the patient's progress. Notes are signed with the staff member's name and include the date and time.
+
+**History:** See all workouts the patient has started, with exercise-by-exercise results.
 
 ## Connect the existing Arduino without changing its sketch
 
-The included laptop bridge reads the pipe-separated `/data` response already provided by the Arduino sketch. It turns Arduino workout states into start, live-update, and completion requests for this website.
+The included laptop bridge reads the Arduino's `/data` response (JSON from current sketches, or the older pipe-separated format). It turns Arduino workout states into start, live-update, and completion requests for this website. It also fetches Start, Skip and End commands that patients queue on the website, forwards them to the Arduino, and reports whether the Arduino accepted them.
+
+Use the `arduino/Arduino_Code_Nov_15_Bridge` sketch with the bridge. It is the Nov 15 sketch with the local page's own Cloudflare upload removed, because the website now requires a device secret that a browser page cannot keep private.
+
+### Device secret
+
+The website only accepts tracker data and commands from a tracker that sends its device secret. Create one once per tracker and database:
+
+```powershell
+npm.cmd run device:add -- --device-id arduino-uno-r4-1 --save           # local website
+npm.cmd run device:add -- --device-id arduino-uno-r4-1 --remote --save  # Cloudflare website
+```
+
+`--save` writes the secret to `bridge/device-secret.txt`, which git ignores and the bridge reads by default. Running the command again replaces the secret, and the old one stops working. Each database has its own secret, so run the matching command when you switch between the local and Cloudflare websites.
 
 ### Local connection on Windows
 
@@ -112,7 +197,7 @@ The bridge should print:
 
 ```text
 [Website] API and database connected.
-[Arduino] Ready. Start the workout at http://192.168.4.1
+[Arduino] Ready. Start the workout from the patient page or the Arduino page.
 ```
 
 Open these two browser tabs:
@@ -154,6 +239,8 @@ npm.cmd run bridge -- --help
 
 - If the bridge cannot reach the Arduino, confirm the laptop is connected to the Arduino access point and open `http://192.168.4.1/data` in a browser.
 - If the bridge cannot reach the website, confirm `npm.cmd run dev` is still running in the first PowerShell window.
+- If the bridge says the website rejected the device secret, run `npm.cmd run device:add -- --device-id arduino-uno-r4-1 --save` again (add `--remote` for the Cloudflare website).
+- Patient commands are only fetched while the Arduino answers. If it is unreachable, commands stay queued and expire after 60 seconds instead of running late.
 - The bridge retries failed connections and reports its expected Arduino and website addresses.
 - Press **Ctrl+C** in the bridge window to stop forwarding.
 
@@ -181,10 +268,11 @@ Cloudflare prints a database ID. In `wrangler.jsonc`, replace:
 
 with the real ID.
 
-### 3. Apply the schema
+### 3. Apply the schema and add a staff login
 
 ```bash
 npm run db:migrate:remote
+npm run staff:add -- --username nurse.kim --name "Nurse Kim" --remote
 ```
 
 ### 4. Deploy the website and API
@@ -203,7 +291,7 @@ The website, API, and database fit comfortably within Cloudflare's free tiers fo
 
 ## API
 
-All request bodies use JSON. The prototype allows requests from any source so it can accept the website simulator, a laptop bridge, or an Arduino.
+All request bodies use JSON. Endpoints marked **staff** need the session cookie set by `POST /api/v1/auth/login` and return `401` without it. The tracker endpoints need `Authorization: Bearer <device secret>` for the tracker named in `deviceId`, and return `401` without it.
 
 ### Check the service
 
@@ -211,18 +299,72 @@ All request bodies use JSON. The prototype allows requests from any source so it
 GET /api/health
 ```
 
-### Read the dashboard
+### Staff sign-in
+
+```http
+POST /api/v1/auth/login     {"username": "...", "password": "..."}
+POST /api/v1/auth/logout
+GET  /api/v1/auth/me
+```
+
+### Patient routes
+
+These need the patient session cookie set by `POST /api/v1/patient/auth/login`, and only return the signed-in patient's own trackers and workouts.
+
+```http
+POST /api/v1/patient/auth/login   {"username": "...", "password": "..."}
+POST /api/v1/patient/auth/logout
+GET  /api/v1/patient/auth/me
+GET  /api/v1/patient/status       Live card, online flag and latest command per tracker
+GET  /api/v1/patient/workouts     Own history, with exercises (?limit=1-50)
+POST /api/v1/patient/commands     {"command": "start" | "skip" | "end", "deviceId": "optional"}
+```
+
+### Tracker command queue (bridge)
+
+```http
+GET  /api/v1/device/commands?deviceId=...      Claims pending commands and records a check-in
+POST /api/v1/device/commands/{id}/ack          {"deviceId": "...", "status": "done" | "failed", "message": "..."}
+```
+
+### Read the dashboard (staff)
 
 ```http
 GET /api/v1/dashboard
 ```
 
-### Read workout history
+### Read workout history (staff)
 
 ```http
 GET /api/v1/workouts
 GET /api/v1/workouts/{sessionId}
 ```
+
+### Delete a workout session (staff)
+
+```http
+DELETE /api/v1/workouts/{sessionId}
+```
+
+Removes the session and its exercise results. If a tracker card is showing that session, the card returns to the ready state.
+
+### Staff patient profiles (staff)
+
+```http
+GET  /api/v1/patients                   List all patients
+GET  /api/v1/patients/{id}              Patient profile with plan, notes, and history
+PUT  /api/v1/patients/{id}/plan         Save or reset the patient's exercise plan
+POST /api/v1/patients/{id}/notes        Add a timestamped note (max 2000 characters)
+DELETE /api/v1/patients/{id}/notes/{noteId}  Delete a note
+```
+
+A patient profile includes:
+- Basic info: username, display name, assigned trackers
+- Exercise plan: list of custom or default exercises with reps and counting style
+- Notes: timestamped, staff-signed notes about the patient's progress
+- Workout history: all workouts the patient started, with exercise details
+
+The plan body is `{"exercises": [{name, reps, style}, ...]}` or `{"reset": true}` to use the default.
 
 ### Start a workout
 
@@ -309,9 +451,22 @@ Use `"status": "ended_early"` for an incomplete workout. Individual exercise sta
 
 ## Connecting the Arduino later
 
-### Method 1: Direct internet connection
+### Method 1: Direct internet connection (cloud sketch)
 
-Change the UNO R4 WiFi from access-point mode to Wi-Fi client mode. It sends the start, update, and complete JSON requests directly to the public Worker URL using `WiFiSSLClient`.
+The `arduino/Arduino_Code_Nov_15_Cloud` sketch talks to the Cloudflare website itself over HTTPS, so no laptop is needed. Every 2 seconds it fetches the patient's Start, Skip and End commands (and their custom exercise plan), which also keeps the patient page showing it online. It sends a live update every 2 seconds during a workout, and saves each workout when it starts and finishes.
+
+1. Deploy the website with all migrations applied to the cloud database. The direct connection only works with the deployed site, not with `npm run dev`.
+2. Create the tracker's cloud secret: `npm run device:add -- --device-id arduino-uno-r4-1 --remote`
+3. Paste the 64 characters it prints into `DEVICE_SECRET` in `arduino/Arduino_Code_Nov_15_Cloud/secrets.h`. That file is ignored by git. `secrets.example.h` shows the format.
+4. Copy the network SSID and password into `secrets.h` as well (see the comments in that file).
+5. Upload the sketch. The Serial Monitor prints `[Cloud] Connected to the website`, and the OLED shows `Cloud: Connected`.
+6. Do not run the laptop bridge at the same time.
+
+If `DEVICE_SECRET` is left as the placeholder, the sketch turns the direct connection off, the OLED shows `Cloud: bridge mode`, and the laptop bridge works with it as before.
+
+**Exercise plans:** When a patient presses **Start** on the patient page, their custom exercise plan is sent in the Start command. The cloud sketch parses the plan and displays each exercise's name and target reps on the OLED. The local Arduino page (without a patient account) uses the default plan.
+
+**Check sensor timing before relying on it.** Opening a secure connection takes 1 to 3 seconds on the UNO R4 WiFi, and the board cannot read its sensors during that time. The sketch keeps one connection open, reads the sensors while it waits for replies, and re-opens a dropped connection at most every 20 seconds during a workout. Still, compare reps and BPM against the bridge sketch before using it with patients. If reps are missed, use the bridge sketch.
 
 ### Method 2: Laptop bridge with the current sketch
 
@@ -339,7 +494,7 @@ actualReps history       exercises
 
 ### Method 3: Another application
 
-A phone app, Raspberry Pi, or another simulator can use the same endpoints. No website changes are required.
+A phone app, Raspberry Pi, or a test script can use the same endpoints. No website changes are required.
 
 ## Development commands
 
@@ -349,14 +504,23 @@ npm run db:migrate:local   # Apply migrations to local D1
 npm run db:migrate:remote  # Apply migrations to cloud D1
 npm run dev                # Start local Wrangler development
 npm run bridge             # Forward the existing Arduino /data output
+npm run staff:add          # Create a staff login or reset its password
+npm run patient:add        # Create a patient login, reset it, or assign trackers
+npm run device:add         # Create or replace a tracker's device secret
+npm run test:phase1        # Local tests: device secret and command queue
+npm run test:phase2        # Local tests: bridge with a fake Arduino
+npm run test:phase3        # Local tests: patient page routes
+npm run test:phase4        # Local tests: patient:add
+npm run test:profiles      # Local tests: staff patient profiles, plans, notes, and shared tracker
 npm run deploy             # Deploy to Cloudflare
 ```
 
 ## Prototype limitations
 
-- Anyone who knows the public URL can view or submit demonstration data.
-- The simulator stores its current controls in that browser's local storage.
-- A tracker is shown as online when it has updated within the last 30 seconds.
+- Login attempts are not rate-limited.
+- Staff accounts are managed from the command line. There is no in-app account management.
+- On the staff dashboard, a tracker is shown as online when it has updated within the last 30 seconds. On the patient page, it is online when the bridge checked in within the last 20 seconds.
+- A patient's history includes every workout on their tracker since it was assigned, including any started by a technician from the Arduino's own page.
 - Estimated heart-rate values are demonstration data and are not clinical measurements.
 - Physical Arduino networking still needs to be verified when the board is available.
 
