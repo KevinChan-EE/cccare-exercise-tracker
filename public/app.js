@@ -10,7 +10,17 @@ const state = {
   dashboardLoading: false,
   historyLoading: false,
   staff: null,
+  patientId: null,
+  plan: [],
 };
+
+// Exercises the tracker already knows, with how it counts each one.
+const KNOWN_EXERCISES = {
+  "squats": "single",
+  "bicep curls": "double",
+  "shoulder press": "double",
+};
+const MAX_PLAN_EXERCISES = 6;
 
 const elements = {};
 
@@ -39,6 +49,22 @@ function cacheElements() {
   elements.loginSubmit = document.querySelector("#login-submit");
   elements.staffName = document.querySelector("#staff-name");
   elements.logoutButton = document.querySelector("#logout-button");
+
+  elements.patientsBody = document.querySelector("#patients-body");
+  elements.patientsEmpty = document.querySelector("#patients-empty");
+  elements.patientTitle = document.querySelector("#patient-title");
+  elements.patientSubtitle = document.querySelector("#patient-subtitle");
+  elements.planRows = document.querySelector("#plan-rows");
+  elements.planStatus = document.querySelector("#plan-status");
+  elements.planError = document.querySelector("#plan-error");
+  elements.planAdd = document.querySelector("#plan-add");
+  elements.planSave = document.querySelector("#plan-save");
+  elements.planReset = document.querySelector("#plan-reset");
+  elements.noteForm = document.querySelector("#note-form");
+  elements.noteText = document.querySelector("#note-text");
+  elements.notesList = document.querySelector("#notes-list");
+  elements.patientHistoryBody = document.querySelector("#patient-history-body");
+  elements.patientHistoryEmpty = document.querySelector("#patient-history-empty");
 }
 
 function escapeHtml(value) {
@@ -129,6 +155,12 @@ function showSignedOut(message = "") {
   elements.deviceGrid.innerHTML = "";
   elements.historyBody.innerHTML = "";
   elements.dialogContent.innerHTML = "";
+  elements.patientsBody.innerHTML = "";
+  elements.planRows.innerHTML = "";
+  elements.notesList.innerHTML = "";
+  elements.patientHistoryBody.innerHTML = "";
+  state.patientId = null;
+  state.plan = [];
 
   document.body.dataset.auth = "signed-out";
   elements.loginPassword.value = "";
@@ -186,24 +218,32 @@ async function handleLogout() {
 
 /* ---------- Views ---------- */
 
+// Views are "dashboard", "history", "patients", or "patient/<id>".
 function switchView(view, updateHash = true) {
-  const validView = ["dashboard", "history"].includes(view) ? view : "dashboard";
+  const [base, rawId] = String(view || "").split("/");
+  const patientId = rawId ? decodeURIComponent(rawId) : "";
+  let validView = ["dashboard", "history", "patients", "patient"].includes(base) ? base : "dashboard";
+  if (validView === "patient" && !patientId) validView = "patients";
   state.currentView = validView;
 
   elements.views.forEach((element) => {
     element.classList.toggle("active", element.id === `view-${validView}`);
   });
+  const navView = validView === "patient" ? "patients" : validView;
   elements.navItems.forEach((item) => {
-    const active = item.dataset.view === validView;
+    const active = item.dataset.view === navView;
     item.classList.toggle("active", active);
     item.setAttribute("aria-current", active ? "page" : "false");
   });
 
-  if (updateHash || location.hash.slice(1) !== validView) {
-    history.replaceState(null, "", `#${validView}`);
+  const hash = validView === "patient" ? `patient/${encodeURIComponent(patientId)}` : validView;
+  if (updateHash || location.hash.slice(1) !== hash) {
+    history.replaceState(null, "", `#${hash}`);
   }
   if (validView === "dashboard") loadDashboard();
   if (validView === "history") loadHistory();
+  if (validView === "patients") loadPatients();
+  if (validView === "patient") loadPatient(patientId);
 }
 
 async function loadDashboard() {
@@ -399,7 +439,11 @@ async function deleteWorkout(button) {
     await api.deleteWorkout(sessionId);
     if (elements.dialog.open) elements.dialog.close();
     showToast(`Deleted ${participant}'s workout session.`, "success");
-    await Promise.all([loadHistory(), loadDashboard()]);
+    await Promise.all([
+      loadHistory(),
+      loadDashboard(),
+      state.currentView === "patient" ? loadPatient(state.patientId) : null,
+    ]);
   } catch (error) {
     if (handleAuthError(error)) return;
     showToast(error.message, "error");
@@ -408,12 +452,280 @@ async function deleteWorkout(button) {
   }
 }
 
+/* ---------- Patients ---------- */
+
+async function loadPatients() {
+  if (!state.staff) return;
+  try {
+    const { patients } = await api.getPatients();
+    renderPatients(patients);
+    setConnection("online", "Cloud connected");
+  } catch (error) {
+    if (handleAuthError(error)) return;
+    showToast(error.message, "error");
+  }
+}
+
+function renderPatients(patients) {
+  elements.patientsEmpty.hidden = patients.length > 0;
+  elements.patientsBody.closest(".table-wrap").hidden = patients.length === 0;
+  elements.patientsBody.innerHTML = patients
+    .map(
+      (patient) => `
+      <tr class="clickable-row" data-patient-id="${escapeHtml(patient.id)}">
+        <td data-label="Patient">
+          <strong>${escapeHtml(patient.displayName)}</strong>
+          <small>${escapeHtml(patient.username)}</small>
+        </td>
+        <td data-label="Tracker">${patient.trackers.length ? escapeHtml(patient.trackers.join(", ")) : "–"}</td>
+        <td data-label="Plan">${patient.customPlan ? "Custom" : "Default"}</td>
+        <td data-label="Workouts">${escapeHtml(patient.workoutCount)}</td>
+        <td data-label="Last workout">${patient.lastWorkoutAt ? escapeHtml(formatDate(patient.lastWorkoutAt)) : "–"}</td>
+        <td><button class="row-button" type="button" data-patient-id="${escapeHtml(patient.id)}" aria-label="Open ${escapeHtml(patient.displayName)}">→</button></td>
+      </tr>`,
+    )
+    .join("");
+}
+
+async function loadPatient(patientId) {
+  if (!state.staff) return;
+  if (state.patientId !== patientId) {
+    state.patientId = patientId;
+    elements.patientTitle.textContent = "Loading…";
+    elements.patientSubtitle.textContent = "";
+    elements.planRows.innerHTML = "";
+    elements.notesList.innerHTML = "";
+    elements.patientHistoryBody.innerHTML = "";
+  }
+  try {
+    const data = await api.getPatient(patientId);
+    if (state.patientId !== patientId) return;
+    renderPatient(data);
+  } catch (error) {
+    if (handleAuthError(error)) return;
+    showToast(error.message, "error");
+    if (/not found/i.test(error.message)) switchView("patients");
+  }
+}
+
+function renderPatient(data) {
+  const { patient } = data;
+  elements.patientTitle.textContent = patient.displayName;
+  elements.patientSubtitle.textContent =
+    `Username ${patient.username} · ${patient.trackers.length ? `Tracker ${patient.trackers.join(", ")}` : "No tracker assigned"}`;
+  setPlan(data.plan, data.customPlan);
+  renderNotes(data.notes);
+  renderPatientHistory(data.workouts);
+}
+
+function setPlan(plan, custom) {
+  state.plan = plan.map((exercise) => ({ ...exercise }));
+  elements.planStatus.textContent = custom ? "Custom plan for this patient" : "Using the default plan";
+  elements.planError.hidden = true;
+  renderPlan();
+}
+
+function renderPlan() {
+  elements.planRows.innerHTML = state.plan
+    .map(
+      (exercise, index) => `
+      <div class="plan-row" data-index="${index}">
+        <span class="plan-number">${index + 1}</span>
+        <label class="plan-name">
+          <span class="sr-only">Exercise ${index + 1} name</span>
+          <input data-field="name" list="known-exercises" maxlength="20" value="${escapeHtml(exercise.name)}" placeholder="Exercise name" />
+        </label>
+        <div class="rep-stepper" role="group" aria-label="Reps for exercise ${index + 1}">
+          <button class="step-button" type="button" data-step="-1" aria-label="Remove a rep">−</button>
+          <input data-field="reps" type="number" min="1" max="100" inputmode="numeric" value="${escapeHtml(exercise.reps)}" aria-label="Reps" />
+          <button class="step-button" type="button" data-step="1" aria-label="Add a rep">+</button>
+          <span class="muted small">reps</span>
+        </div>
+        <label class="plan-style">
+          <span class="sr-only">How the tracker counts exercise ${index + 1}</span>
+          <select data-field="style">
+            <option value="single" ${exercise.style === "single" ? "selected" : ""}>Count: 1 movement</option>
+            <option value="double" ${exercise.style === "double" ? "selected" : ""}>Count: lift + lower</option>
+          </select>
+        </label>
+        <div class="plan-row-actions">
+          <button class="row-button" type="button" data-move="-1" aria-label="Move up" ${index === 0 ? "disabled" : ""}>↑</button>
+          <button class="row-button" type="button" data-move="1" aria-label="Move down" ${index === state.plan.length - 1 ? "disabled" : ""}>↓</button>
+          <button class="row-button danger" type="button" data-remove aria-label="Remove exercise" ${state.plan.length === 1 ? "disabled" : ""}>${trashIcon}</button>
+        </div>
+      </div>`,
+    )
+    .join("") +
+    `<datalist id="known-exercises">${Object.keys(KNOWN_EXERCISES)
+      .map((name) => `<option value="${escapeHtml(name.replace(/\b\w/g, (c) => c.toUpperCase()))}"></option>`)
+      .join("")}</datalist>`;
+  elements.planAdd.disabled = state.plan.length >= MAX_PLAN_EXERCISES;
+}
+
+function handlePlanInput(event) {
+  const row = event.target.closest(".plan-row");
+  if (!row) return;
+  const exercise = state.plan[Number(row.dataset.index)];
+  const field = event.target.dataset.field;
+  if (field === "name") {
+    exercise.name = event.target.value;
+    // Picking a known exercise also sets how the tracker counts it.
+    const known = KNOWN_EXERCISES[event.target.value.trim().toLowerCase()];
+    if (known && exercise.style !== known) {
+      exercise.style = known;
+      row.querySelector('[data-field="style"]').value = known;
+    }
+  } else if (field === "reps") {
+    exercise.reps = Number(event.target.value);
+  } else if (field === "style") {
+    exercise.style = event.target.value;
+  }
+}
+
+function handlePlanClick(event) {
+  const row = event.target.closest(".plan-row");
+  if (!row) return;
+  const index = Number(row.dataset.index);
+  const stepButton = event.target.closest("[data-step]");
+  const moveButton = event.target.closest("[data-move]");
+
+  if (stepButton) {
+    const exercise = state.plan[index];
+    exercise.reps = Math.min(100, Math.max(1, (Number(exercise.reps) || 0) + Number(stepButton.dataset.step)));
+    row.querySelector('[data-field="reps"]').value = exercise.reps;
+  } else if (moveButton) {
+    const target = index + Number(moveButton.dataset.move);
+    if (target < 0 || target >= state.plan.length) return;
+    [state.plan[index], state.plan[target]] = [state.plan[target], state.plan[index]];
+    renderPlan();
+  } else if (event.target.closest("[data-remove]") && state.plan.length > 1) {
+    state.plan.splice(index, 1);
+    renderPlan();
+  }
+}
+
+function addPlanExercise() {
+  if (state.plan.length >= MAX_PLAN_EXERCISES) return;
+  state.plan.push({ name: "", reps: 10, style: "single" });
+  renderPlan();
+  elements.planRows.querySelector(".plan-row:last-of-type input")?.focus();
+}
+
+async function savePlan() {
+  const exercises = state.plan.map((exercise) => ({
+    name: exercise.name.trim(),
+    reps: Number(exercise.reps),
+    style: exercise.style,
+  }));
+  elements.planSave.disabled = true;
+  elements.planError.hidden = true;
+  try {
+    const result = await api.savePlan(state.patientId, exercises);
+    setPlan(result.plan, result.customPlan);
+    showToast("Plan saved. It applies the next time the patient presses Start.", "success");
+  } catch (error) {
+    if (handleAuthError(error)) return;
+    elements.planError.textContent = error.message;
+    elements.planError.hidden = false;
+  } finally {
+    elements.planSave.disabled = false;
+  }
+}
+
+async function resetPlan() {
+  if (!window.confirm("Replace this patient's plan with the default plan?")) return;
+  try {
+    const result = await api.resetPlan(state.patientId);
+    setPlan(result.plan, result.customPlan);
+    showToast("This patient now uses the default plan.", "success");
+  } catch (error) {
+    if (handleAuthError(error)) return;
+    showToast(error.message, "error");
+  }
+}
+
+function renderNotes(notes) {
+  elements.notesList.innerHTML = notes.length
+    ? notes
+        .map(
+          (note) => `
+          <article class="note">
+            <p>${escapeHtml(note.body)}</p>
+            <div class="note-meta">
+              <span>${escapeHtml(note.staffName || "Former staff member")} · ${escapeHtml(formatDate(note.createdAt))}</span>
+              <button class="text-button danger-text" type="button" data-delete-note-id="${escapeHtml(note.id)}">Delete</button>
+            </div>
+          </article>`,
+        )
+        .join("")
+    : '<p class="muted small">No notes yet.</p>';
+}
+
+async function addNote(event) {
+  event.preventDefault();
+  const body = elements.noteText.value.trim();
+  if (!body) return;
+  const button = elements.noteForm.querySelector("button");
+  button.disabled = true;
+  try {
+    const { notes } = await api.addNote(state.patientId, body);
+    elements.noteText.value = "";
+    renderNotes(notes);
+  } catch (error) {
+    if (handleAuthError(error)) return;
+    showToast(error.message, "error");
+  } finally {
+    button.disabled = false;
+  }
+}
+
+async function deleteNote(noteId) {
+  if (!window.confirm("Delete this note?")) return;
+  try {
+    const { notes } = await api.deleteNote(state.patientId, noteId);
+    renderNotes(notes);
+  } catch (error) {
+    if (handleAuthError(error)) return;
+    showToast(error.message, "error");
+  }
+}
+
+function renderPatientHistory(workouts) {
+  elements.patientHistoryEmpty.hidden = workouts.length > 0;
+  elements.patientHistoryBody.closest(".table-wrap").hidden = workouts.length === 0;
+  elements.patientHistoryBody.innerHTML = workouts
+    .map(
+      (workout) => `
+      <tr>
+        <td data-label="Date">${escapeHtml(formatDate(workout.startedAt))}</td>
+        <td data-label="Status"><span class="history-status ${escapeHtml(workout.status)}">${escapeHtml(statusLabel(workout.status))}</span></td>
+        <td data-label="Reps"><span class="reps-cell"><strong>${escapeHtml(workout.totalReps)}</strong> / ${escapeHtml(workout.targetReps)}</span></td>
+        <td data-label="Duration">${formatDuration(workout.durationSeconds)}</td>
+        <td data-label="Avg. BPM">${workout.averageBpm ?? "–"}</td>
+        <td><button class="row-button" type="button" data-session-id="${escapeHtml(workout.id)}" aria-label="View workout details">→</button></td>
+      </tr>`,
+    )
+    .join("");
+}
+
 function bindEvents() {
   elements.navItems.forEach((item) => {
     item.addEventListener("click", () => switchView(item.dataset.view));
   });
 
   document.addEventListener("click", (event) => {
+    const noteButton = event.target.closest("[data-delete-note-id]");
+    if (noteButton) {
+      deleteNote(noteButton.dataset.deleteNoteId);
+      return;
+    }
+
+    const patientTarget = event.target.closest("[data-patient-id]");
+    if (patientTarget) {
+      switchView(`patient/${encodeURIComponent(patientTarget.dataset.patientId)}`);
+      return;
+    }
+
     const deleteButton = event.target.closest("[data-delete-session-id]");
     if (deleteButton) {
       deleteWorkout(deleteButton);
@@ -426,6 +738,15 @@ function bindEvents() {
 
   document.querySelector("#refresh-dashboard").addEventListener("click", loadDashboard);
   document.querySelector("#refresh-history").addEventListener("click", loadHistory);
+  document.querySelector("#refresh-patients").addEventListener("click", loadPatients);
+  document.querySelector("#back-to-patients").addEventListener("click", () => switchView("patients"));
+  elements.planRows.addEventListener("input", handlePlanInput);
+  elements.planRows.addEventListener("change", handlePlanInput);
+  elements.planRows.addEventListener("click", handlePlanClick);
+  elements.planAdd.addEventListener("click", addPlanExercise);
+  elements.planSave.addEventListener("click", savePlan);
+  elements.planReset.addEventListener("click", resetPlan);
+  elements.noteForm.addEventListener("submit", addNote);
   elements.loginForm.addEventListener("submit", handleLogin);
   elements.logoutButton.addEventListener("click", handleLogout);
 

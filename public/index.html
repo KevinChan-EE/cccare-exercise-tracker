@@ -66,6 +66,12 @@
           </svg>
           <span>History</span>
         </button>
+        <button class="nav-item" data-view="patients" type="button">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M16 19v-1a4 4 0 0 0-4-4H7a4 4 0 0 0-4 4v1M9.5 10a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7ZM21 19v-1a4 4 0 0 0-3-3.9M16 3.1a3.5 3.5 0 0 1 0 6.8" />
+          </svg>
+          <span>Patients</span>
+        </button>
       </nav>
 
       <div class="topbar-actions">
@@ -175,6 +181,105 @@
           <div id="history-empty" class="empty-state compact">
             <h3>No workouts recorded</h3>
             <p>Completed tracker workouts will appear here.</p>
+          </div>
+        </section>
+      </section>
+
+      <section id="view-patients" class="view" aria-labelledby="patients-title">
+        <div class="page-heading">
+          <div>
+            <p class="eyebrow">Patient accounts</p>
+            <h1 id="patients-title">Patients</h1>
+            <p>Open a patient to change their exercise plan, add notes, and review their workouts.</p>
+          </div>
+          <button id="refresh-patients" class="button button-secondary" type="button">Refresh</button>
+        </div>
+
+        <section class="panel history-panel">
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Patient</th>
+                  <th>Tracker</th>
+                  <th>Plan</th>
+                  <th>Workouts</th>
+                  <th>Last workout</th>
+                  <th><span class="sr-only">Open</span></th>
+                </tr>
+              </thead>
+              <tbody id="patients-body"></tbody>
+            </table>
+          </div>
+          <div id="patients-empty" class="empty-state compact">
+            <h3>No patients yet</h3>
+            <p>Create patient logins with <code>npm run patient:add</code>.</p>
+          </div>
+        </section>
+      </section>
+
+      <section id="view-patient" class="view" aria-labelledby="patient-title">
+        <div class="page-heading">
+          <div>
+            <button id="back-to-patients" class="text-button" type="button">← All patients</button>
+            <h1 id="patient-title">Patient</h1>
+            <p id="patient-subtitle"></p>
+          </div>
+        </div>
+
+        <div class="profile-grid">
+          <section class="panel profile-panel" aria-labelledby="plan-title">
+            <div class="panel-heading">
+              <div>
+                <h2 id="plan-title">Exercise plan</h2>
+                <p id="plan-status" class="muted"></p>
+              </div>
+            </div>
+            <p class="muted small">The tracker uses this plan when the patient presses Start on their page. Up to 6 exercises.</p>
+            <div id="plan-rows" class="plan-rows"></div>
+            <div class="plan-actions">
+              <button id="plan-add" class="button button-secondary button-small" type="button">+ Add exercise</button>
+              <button id="plan-reset" class="button button-secondary button-small" type="button">Use default plan</button>
+              <button id="plan-save" class="button button-primary button-small" type="button">Save plan</button>
+            </div>
+            <p id="plan-error" class="login-error" role="alert" hidden></p>
+          </section>
+
+          <section class="panel profile-panel" aria-labelledby="notes-title">
+            <div class="panel-heading">
+              <div><h2 id="notes-title">Notes</h2></div>
+            </div>
+            <form id="note-form" class="note-form">
+              <label class="sr-only" for="note-text">New note</label>
+              <textarea id="note-text" maxlength="2000" rows="3" placeholder="Add a note about this patient"></textarea>
+              <button class="button button-primary button-small" type="submit">Add note</button>
+            </form>
+            <div id="notes-list" class="notes-list"></div>
+          </section>
+        </div>
+
+        <section class="panel history-panel" aria-labelledby="patient-history-title">
+          <div class="panel-heading">
+            <div><h2 id="patient-history-title">Workout history</h2></div>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Date</th>
+                  <th>Status</th>
+                  <th>Reps</th>
+                  <th>Duration</th>
+                  <th>Avg. BPM</th>
+                  <th><span class="sr-only">Details</span></th>
+                </tr>
+              </thead>
+              <tbody id="patient-history-body"></tbody>
+            </table>
+          </div>
+          <div id="patient-history-empty" class="empty-state compact">
+            <h3>No workouts yet</h3>
+            <p>Workouts this patient starts will appear here.</p>
           </div>
         </section>
       </section>

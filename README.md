@@ -16,6 +16,18 @@ A school-project prototype that lets CCCARE staff sign in and view live exercise
 
 The dashboard and history require a staff login. The tracker endpoints used by the Arduino bridge (`start`, `update`, `complete`) need the tracker's device secret instead (see **Device secret** below).
 
+## Multiple patients, one tracker
+
+Up to 10 patients can share a single tracker. Each patient signs in with their own account and sees only the tracker they are assigned to. When a patient presses **Start** on the patient page, their custom exercise plan is sent to the tracker. Staff can:
+
+- View each patient's profile, custom exercise plan, and workout history
+- Create a custom plan with 1–6 exercises (name, reps, counting style)
+- Save notes about a patient's progress
+
+A patient's workout history includes only the workouts they started. Workouts started from the Arduino's local page (without a patient signing in first) have no assigned patient and are not shown in individual patient histories.
+
+When one patient's workout is in progress, other patients see the tracker as `in_use` and cannot start until it finishes.
+
 ## Architecture
 
 ```text
@@ -105,6 +117,30 @@ Staff create patient logins and assign trackers from the command line. Add `--re
 | List patients and their trackers | `npm run patient:add -- --list` |
 
 `patient:add` asks for the password twice (at least 8 characters). A tracker needs a device secret from `npm run device:add` before it can be assigned. A patient's history starts from the time the tracker was assigned to them.
+
+**Test patients on the live Cloudflare site:** 10 patients share the tracker `arduino-uno-r4-1`:
+
+| Username | Password |
+| --- | --- |
+| patient1 | patient1password |
+| patient2 | patient2password |
+| ... | ... |
+| patient10 | patient10password |
+
+### Staff patient profiles
+
+Click a patient in the **Patients** tab to open their profile:
+
+**Exercise plan:** Create a custom exercise routine with 1–6 exercises. For each exercise, set the name, target reps (1–100), and counting style:
+
+- **Count: 1 movement** — Each press or lift is one rep.
+- **Count: lift + lower** — One rep is a lift and a lower (a full cycle).
+
+When the patient presses **Start** on the patient page, their custom plan is sent to the tracker. The default plan (Squats 12, Bicep Curls 10, Shoulder Press 12) is used if no custom plan is set.
+
+**Notes:** Add timestamped notes about the patient's progress. Notes are signed with the staff member's name and include the date and time.
+
+**History:** See all workouts the patient has started, with exercise-by-exercise results.
 
 ## Connect the existing Arduino without changing its sketch
 
@@ -312,6 +348,24 @@ DELETE /api/v1/workouts/{sessionId}
 
 Removes the session and its exercise results. If a tracker card is showing that session, the card returns to the ready state.
 
+### Staff patient profiles (staff)
+
+```http
+GET  /api/v1/patients                   List all patients
+GET  /api/v1/patients/{id}              Patient profile with plan, notes, and history
+PUT  /api/v1/patients/{id}/plan         Save or reset the patient's exercise plan
+POST /api/v1/patients/{id}/notes        Add a timestamped note (max 2000 characters)
+DELETE /api/v1/patients/{id}/notes/{noteId}  Delete a note
+```
+
+A patient profile includes:
+- Basic info: username, display name, assigned trackers
+- Exercise plan: list of custom or default exercises with reps and counting style
+- Notes: timestamped, staff-signed notes about the patient's progress
+- Workout history: all workouts the patient started, with exercise details
+
+The plan body is `{"exercises": [{name, reps, style}, ...]}` or `{"reset": true}` to use the default.
+
 ### Start a workout
 
 ```http
@@ -397,17 +451,20 @@ Use `"status": "ended_early"` for an incomplete workout. Individual exercise sta
 
 ## Connecting the Arduino later
 
-### Method 1: Direct internet connection (Phase 5, not yet tested on the board)
+### Method 1: Direct internet connection (cloud sketch)
 
-The `arduino/Arduino_Code_Nov_15_Cloud` sketch talks to the Cloudflare website itself over HTTPS, so no laptop is needed. Every 2 seconds it fetches the patient's Start, Skip and End commands, which also keeps the patient page showing it online. It sends a live update every 2 seconds during a workout, and saves each workout when it starts and finishes.
+The `arduino/Arduino_Code_Nov_15_Cloud` sketch talks to the Cloudflare website itself over HTTPS, so no laptop is needed. Every 2 seconds it fetches the patient's Start, Skip and End commands (and their custom exercise plan), which also keeps the patient page showing it online. It sends a live update every 2 seconds during a workout, and saves each workout when it starts and finishes.
 
-1. Deploy the website with Phases 1 to 4 and apply the migrations to the cloud database. The direct connection only works with the deployed site, not with `npm run dev`.
+1. Deploy the website with all migrations applied to the cloud database. The direct connection only works with the deployed site, not with `npm run dev`.
 2. Create the tracker's cloud secret: `npm run device:add -- --device-id arduino-uno-r4-1 --remote`
 3. Paste the 64 characters it prints into `DEVICE_SECRET` in `arduino/Arduino_Code_Nov_15_Cloud/secrets.h`. That file is ignored by git. `secrets.example.h` shows the format.
-4. Upload the sketch. The Serial Monitor prints `[Cloud] Connected to the website`, and the OLED shows `Cloud: Connected`.
-5. Do not run the laptop bridge at the same time.
+4. Copy the network SSID and password into `secrets.h` as well (see the comments in that file).
+5. Upload the sketch. The Serial Monitor prints `[Cloud] Connected to the website`, and the OLED shows `Cloud: Connected`.
+6. Do not run the laptop bridge at the same time.
 
 If `DEVICE_SECRET` is left as the placeholder, the sketch turns the direct connection off, the OLED shows `Cloud: bridge mode`, and the laptop bridge works with it as before.
+
+**Exercise plans:** When a patient presses **Start** on the patient page, their custom exercise plan is sent in the Start command. The cloud sketch parses the plan and displays each exercise's name and target reps on the OLED. The local Arduino page (without a patient account) uses the default plan.
 
 **Check sensor timing before relying on it.** Opening a secure connection takes 1 to 3 seconds on the UNO R4 WiFi, and the board cannot read its sensors during that time. The sketch keeps one connection open, reads the sensors while it waits for replies, and re-opens a dropped connection at most every 20 seconds during a workout. Still, compare reps and BPM against the bridge sketch before using it with patients. If reps are missed, use the bridge sketch.
 
@@ -454,6 +511,7 @@ npm run test:phase1        # Local tests: device secret and command queue
 npm run test:phase2        # Local tests: bridge with a fake Arduino
 npm run test:phase3        # Local tests: patient page routes
 npm run test:phase4        # Local tests: patient:add
+npm run test:profiles      # Local tests: staff patient profiles, plans, notes, and shared tracker
 npm run deploy             # Deploy to Cloudflare
 ```
 

@@ -223,22 +223,28 @@ function trackerCard(tracker, serverTime) {
   const liveState = live?.state ?? "ready";
   const active = liveState === "active";
   const finished = liveState === "finished";
+  // Another patient is working out on this shared tracker.
+  const inUse = liveState === "in_use";
   const sending = state.sending.has(tracker.deviceId);
   const waiting = ["pending", "sent"].includes(tracker.lastCommand?.status);
-  const busy = sending || waiting || !tracker.online;
+  const busy = sending || waiting || !tracker.online || inUse;
 
   const percentage = active && live.targetReps
     ? Math.min(100, Math.round((live.currentReps / live.targetReps) * 100))
     : finished ? 100 : 0;
-  const exercise = active ? live.exerciseName || "Getting ready" : finished ? "Workout finished" : "Ready when you are";
-  const message = active
-    ? live.message || "Keep going!"
-    : finished ? "Well done. Press Start for another workout." : "Press Start to begin your workout.";
+  const exercise = inUse
+    ? "Tracker in use"
+    : active ? live.exerciseName || "Getting ready" : finished ? "Workout finished" : "Ready when you are";
+  const message = inUse
+    ? "Someone else is using this tracker. You can start when their workout ends."
+    : active
+      ? live.message || "Keep going!"
+      : finished ? "Well done. Press Start for another workout." : "Press Start to begin your workout.";
   const feedback = commandFeedback(tracker.lastCommand);
   const deviceId = escapeHtml(tracker.deviceId);
 
   return `
-    <article class="panel device-card patient-card ${tracker.online ? escapeHtml(liveState) : "offline"}">
+    <article class="panel device-card patient-card ${tracker.online ? escapeHtml(inUse ? "ready" : liveState) : "offline"}">
       <div class="device-card-top">
         <div class="device-identity">
           <h3>${escapeHtml(tracker.deviceName)}</h3>

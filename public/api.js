@@ -66,4 +66,39 @@ export const api = {
   deleteWorkout(id) {
     return request(`/workouts/${encodeURIComponent(id)}`, { method: "DELETE" });
   },
+
+  getPatients() {
+    return request("/patients", { method: "GET" });
+  },
+
+  getPatient(id) {
+    return request(`/patients/${encodeURIComponent(id)}`, { method: "GET" });
+  },
+
+  savePlan(id, exercises) {
+    return request(`/patients/${encodeURIComponent(id)}/plan`, {
+      method: "PUT",
+      body: JSON.stringify({ exercises }),
+    });
+  },
+
+  resetPlan(id) {
+    return request(`/patients/${encodeURIComponent(id)}/plan`, {
+      method: "PUT",
+      body: JSON.stringify({ reset: true }),
+    });
+  },
+
+  addNote(id, body) {
+    return request(`/patients/${encodeURIComponent(id)}/notes`, {
+      method: "POST",
+      body: JSON.stringify({ body }),
+    });
+  },
+
+  deleteNote(id, noteId) {
+    return request(`/patients/${encodeURIComponent(id)}/notes/${encodeURIComponent(noteId)}`, {
+      method: "DELETE",
+    });
+  },
 };

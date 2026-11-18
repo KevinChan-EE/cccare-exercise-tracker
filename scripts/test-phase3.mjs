@@ -183,10 +183,14 @@ async function main() {
   check("the other patient's history does not include it",
     !(await call("GET", "/api/v1/patient/workouts", { cookie: cookieB })).data.workouts?.some((w) => w.id === sessionId));
 
-  // Reassigning the tracker later hides workouts from before the assignment.
-  runSql(`UPDATE patient_devices SET assigned_at = ${sql(new Date(Date.now() + 60_000).toISOString())} WHERE device_id = ${sql(a.tracker)};`);
+  // Workouts belong to the patient who started them, so assigning the tracker
+  // to another patient later does not show them this one.
+  runSql(`INSERT OR IGNORE INTO patient_devices (patient_id, device_id, assigned_at) VALUES (${sql(b.id)}, ${sql(a.tracker)}, ${sql(new Date().toISOString())});`);
+  history = await call("GET", "/api/v1/patient/workouts", { cookie: cookieB });
+  check("a patient added to the tracker later does not see earlier workouts", !history.data.workouts?.some((w) => w.id === sessionId));
   history = await call("GET", "/api/v1/patient/workouts", { cookie: cookieA });
-  check("workouts from before the tracker was assigned are hidden", !history.data.workouts?.some((w) => w.id === sessionId));
+  check("the original patient still sees their workout", history.data.workouts?.some((w) => w.id === sessionId));
+  runSql(`DELETE FROM patient_devices WHERE patient_id = ${sql(b.id)} AND device_id = ${sql(a.tracker)};`);
 
   // Going offline.
   runSql(`UPDATE device_credentials SET last_seen_at = ${sql(new Date(Date.now() - 60_000).toISOString())} WHERE device_id = ${sql(a.tracker)};`);

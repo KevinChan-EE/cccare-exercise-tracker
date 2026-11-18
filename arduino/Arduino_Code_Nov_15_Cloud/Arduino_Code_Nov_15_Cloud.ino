@@ -183,23 +183,25 @@ const size_t RESPONSE_CHUNK_BYTES = 256;          // about 22 ms on the serial l
 unsigned long lastServerPoll = 0;
 
 // --- WORKOUT PLAN ---
-const int NUM_EXERCISES = 3;
-String exerciseNames[NUM_EXERCISES] = {
+// Start from the patient page sends that patient's plan (set by staff). The
+// local page's Start uses the last plan received, or this default.
+const int MAX_EXERCISES = 6;
+const unsigned int MAX_EXERCISE_NAME = 20;  // fits on one OLED line
+int numExercises = 3;
+String exerciseNames[MAX_EXERCISES] = {
   "Squats",
   "Bicep Curls",
   "Shoulder Press"
 };
-int targetReps[NUM_EXERCISES] = {12, 10, 12};
-String exerciseTips[NUM_EXERCISES] = {
-  "Keep your back straight and go down until your thighs are parallel.",
-  "Keep your elbows tucked and your movements controlled.",
-  "Do not arch your back, push straight up to the sky."
-};
+int targetReps[MAX_EXERCISES] = {12, 10, 12};
+// true when the lift and the return are two movement bursts that count as
+// one rep (curls, presses); false for one movement per rep (squats).
+bool exerciseReturnBurst[MAX_EXERCISES] = {false, true, true};
 
 // --- WORKOUT STATE ---
 int workoutState = 0;  // 0 = Ready, 1 = Active, 2 = Finished
 int currentRoutine = 0;
-int actualReps[NUM_EXERCISES] = {0, 0, 0};
+int actualReps[MAX_EXERCISES] = {0, 0, 0, 0, 0, 0};
 bool endedEarly = false;
 
 String sessionId = "";
@@ -212,7 +214,7 @@ String speechText = "";
 
 int safeRoutineIndex() {
   if (currentRoutine < 0) return 0;
-  if (currentRoutine >= NUM_EXERCISES) return NUM_EXERCISES - 1;
+  if (currentRoutine >= numExercises) return numExercises - 1;
   return currentRoutine;
 }
 
@@ -356,7 +358,7 @@ void resetRepDetector() {
 }
 
 bool exerciseHasReturnBurst(int routine) {
-  return routine == 1 || routine == 2;  // Bicep Curls, Shoulder Press
+  return routine >= 0 && routine < numExercises && exerciseReturnBurst[routine];
 }
 
 void startWorkout() {
@@ -374,7 +376,7 @@ void startWorkout() {
   // Only the workout-specific average is reset here.
   resetRepDetector();
 
-  for (int i = 0; i < NUM_EXERCISES; i++) actualReps[i] = 0;
+  for (int i = 0; i < numExercises; i++) actualReps[i] = 0;
 
   sessionId = makeSessionId();
   stateRevision++;
@@ -388,7 +390,7 @@ void startWorkout() {
 void finishWorkout(bool wasEndedEarly) {
   if (workoutState != 1) return;
 
-  if (currentRoutine >= 0 && currentRoutine < NUM_EXERCISES) {
+  if (currentRoutine >= 0 && currentRoutine < numExercises) {
     actualReps[currentRoutine] = repsDone;
   }
 
@@ -407,13 +409,13 @@ void finishWorkout(bool wasEndedEarly) {
 }
 
 void skipExercise() {
-  if (workoutState != 1 || currentRoutine >= NUM_EXERCISES) return;
+  if (workoutState != 1 || currentRoutine >= numExercises) return;
 
   actualReps[currentRoutine] = repsDone;
   currentRoutine++;
   stateRevision++;
 
-  if (currentRoutine >= NUM_EXERCISES) {
+  if (currentRoutine >= numExercises) {
     finishWorkout(true);
     return;
   }
@@ -752,7 +754,7 @@ void printRepDiagnostics(unsigned long now) {
 
 void sampleAccelerometer() {
   unsigned long now = millis();
-  bool counting = workoutState == 1 && currentRoutine < NUM_EXERCISES;
+  bool counting = workoutState == 1 && currentRoutine < numExercises;
 
   // The exercise is finished. Keep showing the final count (for example
   // 12/12) long enough for the page to display and say it, then move on.
@@ -844,7 +846,7 @@ void advanceAfterCompletedExercise() {
   currentRoutine++;
   stateRevision++;
 
-  if (currentRoutine >= NUM_EXERCISES) {
+  if (currentRoutine >= numExercises) {
     finishWorkout(false);
     return;
   }
@@ -894,7 +896,7 @@ String buildStateJson() {
   body += ",\"speechText\":\"" + jsonEscape(speechText);
   body += "\",\"exercises\":[";
 
-  for (int i = 0; i < NUM_EXERCISES; i++) {
+  for (int i = 0; i < numExercises; i++) {
     if (i > 0) body += ",";
 
     int recordedReps = actualReps[i];
@@ -1272,7 +1274,7 @@ bool runCommand(const String &command, bool hasName, const String &rawName, Stri
     return true;
   }
   if (command == "skip") {
-    bool accepted = workoutState == 1 && currentRoutine < NUM_EXERCISES;
+    bool accepted = workoutState == 1 && currentRoutine < numExercises;
     if (accepted) skipExercise();
     message = accepted ? "Exercise skipped." : "No active exercise to skip.";
     return accepted;
@@ -1522,6 +1524,70 @@ String cloudSafeName(const String &raw) {
   return name;
 }
 
+// Reads a "key":123 number from a small JSON object, or returns fallback.
+long jsonNumberField(const String &json, const char *key, long fallback) {
+  String pattern = String("\"") + key + "\":";
+  int start = json.indexOf(pattern);
+  if (start < 0) return fallback;
+  start += pattern.length();
+  if (start >= (int)json.length() || !isDigit(json.charAt(start))) return fallback;
+  return json.substring(start).toInt();
+}
+
+// Loads the exercise plan sent with a Start command:
+//   "plan":[{"name":"Squats","reps":12,"style":"single"}, ...]
+// Returns false (keeping the current plan) when there is no usable plan.
+bool applyCloudPlan(const String &command) {
+  int start = command.indexOf("\"plan\":[");
+  if (start < 0) return false;
+  int end = command.indexOf(']', start);
+  if (end < 0) return false;
+
+  String names[MAX_EXERCISES];
+  int reps[MAX_EXERCISES];
+  bool returnBurst[MAX_EXERCISES];
+  int count = 0;
+
+  int position = command.indexOf('{', start);
+  while (position >= 0 && position < end && count < MAX_EXERCISES) {
+    int close = command.indexOf('}', position);
+    if (close < 0 || close > end) break;
+    String item = command.substring(position, close + 1);
+    position = command.indexOf('{', close);
+
+    String rawName, style;
+    if (!jsonStringField(item, "name", rawName)) continue;
+    String name = cloudSafeName(rawName).substring(0, MAX_EXERCISE_NAME);
+    name.trim();
+    long itemReps = jsonNumberField(item, "reps", 0);
+    jsonStringField(item, "style", style);
+    if (name.length() == 0 || itemReps < 1 || itemReps > 100) continue;
+
+    names[count] = name;
+    reps[count] = (int)itemReps;
+    returnBurst[count] = style == "double";
+    count++;
+  }
+  if (count == 0) return false;
+
+  numExercises = count;
+  for (int i = 0; i < MAX_EXERCISES; i++) {
+    exerciseNames[i] = i < count ? names[i] : String("");
+    targetReps[i] = i < count ? reps[i] : 0;
+    exerciseReturnBurst[i] = i < count ? returnBurst[i] : false;
+    actualReps[i] = 0;
+  }
+  Serial.print("[Cloud] Exercise plan: ");
+  for (int i = 0; i < count; i++) {
+    if (i > 0) Serial.print(", ");
+    Serial.print(exerciseNames[i]);
+    Serial.print(" x");
+    Serial.print(targetReps[i]);
+  }
+  Serial.println();
+  return true;
+}
+
 String bpmJson(int value) {
   return (value >= 20 && value <= 255) ? String(value) : String("null");
 }
@@ -1580,7 +1646,7 @@ bool cloudCompleteWorkout() {
                 "\",\"status\":\"" + (endedEarly ? "ended_early" : "completed") +
                 "\",\"durationSeconds\":" + String(totalWorkoutSeconds) +
                 ",\"averageBpm\":" + bpmJson(calculatedAverageBPM()) + ",\"exercises\":[";
-  for (int i = 0; i < NUM_EXERCISES; i++) {
+  for (int i = 0; i < numExercises; i++) {
     if (i > 0) body += ",";
     body += "{\"exerciseIndex\":" + String(i) + ",\"exerciseName\":\"" + jsonEscape(exerciseNames[i]) +
             "\",\"targetReps\":" + String(targetReps[i]) + ",\"actualReps\":" + String(actualReps[i]) +
@@ -1621,6 +1687,9 @@ void cloudPollCommands() {
     if (!jsonStringField(item, "id", id) || !jsonStringField(item, "command", command)) continue;
     bool hasName = jsonStringField(item, "participantName", participant);
     String name = hasName ? cloudSafeName(participant) : String("");
+    // The plan is only swapped in when Start will be accepted, so a refused
+    // Start never changes a workout that is already running.
+    if (command == "start" && workoutState != 1) applyCloudPlan(item);
     bool accepted = runCommand(command, name.length() > 0, name, message);
 
     Serial.print("[Cloud] Command ");

@@ -103,7 +103,7 @@ type DeviceCommand = "start" | "skip" | "end";
 const responseHeaders = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers": "Content-Type, Authorization",
-  "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+  "Access-Control-Allow-Methods": "GET, POST, PUT, DELETE, OPTIONS",
   "Cache-Control": "no-store",
 };
 
@@ -118,6 +118,28 @@ const COMMAND_EXPIRY_SECONDS = 60;
 // online while its last check-in is newer than TRACKER_ONLINE_SECONDS.
 const HEARTBEAT_WRITE_SECONDS = 5;
 const TRACKER_ONLINE_SECONDS = 20;
+// A Start counts as the patient's for this long, so the workout the tracker
+// then begins is saved under that patient.
+const START_ATTRIBUTION_SECONDS = 120;
+
+type CountingStyle = "single" | "double";
+
+interface PlanExercise {
+  name: string;
+  reps: number;
+  style: CountingStyle;
+}
+
+// The tracker's built-in plan, used for patients without their own.
+const DEFAULT_PLAN: PlanExercise[] = [
+  { name: "Squats", reps: 12, style: "single" },
+  { name: "Bicep Curls", reps: 10, style: "double" },
+  { name: "Shoulder Press", reps: 12, style: "double" },
+];
+// The tracker holds at most this many exercises, and the OLED fits names of
+// up to 20 of these characters.
+const MAX_PLAN_EXERCISES = 6;
+const EXERCISE_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9 .'-]{0,19}$/;
 
 const STAFF_ACCOUNTS: AccountKind = {
   cookie: STAFF_COOKIE,
@@ -335,6 +357,36 @@ function expireCommands(env: Env, deviceId: string, now: Date): D1PreparedStatem
     .bind(now.toISOString(), deviceId, commandCutoff(now));
 }
 
+async function getPatientPlan(env: Env, patientId: string): Promise<PlanExercise[]> {
+  const rows = await env.DB.prepare(
+    `SELECT exercise_name, target_reps, counting_style FROM patient_exercises
+      WHERE patient_id = ? ORDER BY position ASC`,
+  )
+    .bind(patientId)
+    .all<{ exercise_name: string; target_reps: number; counting_style: CountingStyle }>();
+  if (rows.results.length === 0) return DEFAULT_PLAN;
+  return rows.results.map((row) => ({
+    name: row.exercise_name,
+    reps: row.target_reps,
+    style: row.counting_style,
+  }));
+}
+
+// Who owns the tracker's current workout, if one is running.
+async function activeWorkoutOwner(
+  env: Env,
+  deviceId: string,
+): Promise<{ active: boolean; patientId: string | null }> {
+  const row = await env.DB.prepare(
+    `SELECT ls.state, ws.patient_id FROM live_status ls
+       LEFT JOIN workout_sessions ws ON ws.id = ls.workout_session_id
+      WHERE ls.device_id = ?`,
+  )
+    .bind(deviceId)
+    .first<{ state: string; patient_id: string | null }>();
+  return { active: row?.state === "active", patientId: row?.patient_id ?? null };
+}
+
 async function queuePatientCommand(
   request: Request,
   env: Env,
@@ -363,6 +415,12 @@ async function queuePatientCommand(
     deviceId = deviceIds[0];
   } else {
     throw new ApiError(400, "deviceId is required because more than one tracker is assigned to you.");
+  }
+
+  // Patients can share a tracker, but not control someone else's workout.
+  const owner = await activeWorkoutOwner(env, deviceId);
+  if (owner.active && owner.patientId !== patient.id) {
+    throw new ApiError(409, "Someone else is using this tracker right now. Try again when their workout ends.");
   }
 
   const now = new Date();
@@ -459,6 +517,15 @@ async function fetchDeviceCommands(request: Request, env: Env): Promise<Response
     for (const row of rows.results) names.set(row.id, row.display_name);
   }
 
+  // Start also carries the patient's exercise plan, which the tracker uses
+  // for that workout.
+  const plans = new Map<string, PlanExercise[]>();
+  for (const row of claimed.results) {
+    if (row.command === "start" && row.patient_id && !plans.has(row.patient_id)) {
+      plans.set(row.patient_id, await getPatientPlan(env, row.patient_id));
+    }
+  }
+
   const commands = claimed.results
     .sort((a, b) => a.created_at.localeCompare(b.created_at))
     .map((row) => ({
@@ -466,6 +533,9 @@ async function fetchDeviceCommands(request: Request, env: Env): Promise<Response
       command: row.command,
       createdAt: row.created_at,
       participantName: (row.patient_id && names.get(row.patient_id)) || null,
+      ...(row.command === "start"
+        ? { plan: (row.patient_id && plans.get(row.patient_id)) || DEFAULT_PLAN }
+        : {}),
     }));
 
   return json({ commands });
@@ -517,6 +587,7 @@ interface PatientTrackerRow {
   elapsed_seconds: number | null;
   message: string | null;
   updated_at: string | null;
+  session_patient_id: string | null;
 }
 
 interface PatientCommandRow {
@@ -536,11 +607,13 @@ async function patientStatus(env: Env, patient: StaffSessionRow): Promise<Respon
             dc.last_seen_at,
             ls.workout_session_id AS session_id, ls.state, ls.exercise_index,
             ls.exercise_name, ls.current_reps, ls.target_reps, ls.bpm,
-            ls.elapsed_seconds, ls.message, ls.updated_at
+            ls.elapsed_seconds, ls.message, ls.updated_at,
+            ws.patient_id AS session_patient_id
        FROM patient_devices pd
        JOIN device_credentials dc ON dc.device_id = pd.device_id
        LEFT JOIN devices d ON d.id = pd.device_id
        LEFT JOIN live_status ls ON ls.device_id = pd.device_id
+       LEFT JOIN workout_sessions ws ON ws.id = ls.workout_session_id
       WHERE pd.patient_id = ?
       ORDER BY pd.assigned_at ASC`,
   )
@@ -565,14 +638,20 @@ async function patientStatus(env: Env, patient: StaffSessionRow): Promise<Respon
   return json({
     trackers: trackers.results.map((row) => {
       const command = latestCommand.get(row.device_id);
+      // Another patient's workout on a shared tracker shows only as "in use".
+      const mine = row.session_patient_id === patient.id;
       return {
         deviceId: row.device_id,
         deviceName: row.device_name,
         online: row.last_seen_at !== null &&
           now.getTime() - Date.parse(row.last_seen_at) < TRACKER_ONLINE_SECONDS * 1_000,
         lastSeenAt: row.last_seen_at,
-        live: row.state
-          ? {
+        live: !row.state
+          ? null
+          : !mine
+            ? { sessionId: null, state: row.state === "active" ? "in_use" : "ready", mine: false }
+            : {
+              mine: true,
               sessionId: row.session_id,
               state: row.state,
               exerciseIndex: row.exercise_index,
@@ -583,8 +662,7 @@ async function patientStatus(env: Env, patient: StaffSessionRow): Promise<Respon
               elapsedSeconds: row.elapsed_seconds ?? 0,
               message: row.message ?? "",
               updatedAt: row.updated_at,
-            }
-          : null,
+            },
         lastCommand: command
           ? {
               id: command.id,
@@ -600,8 +678,8 @@ async function patientStatus(env: Env, patient: StaffSessionRow): Promise<Respon
   });
 }
 
-// A patient's history is every workout on a tracker assigned to them, from
-// the time it was assigned. Workouts from before the assignment stay hidden.
+// A patient's history is the workouts saved under them: ones they started
+// from the patient page, or that ran on a tracker assigned only to them.
 async function patientWorkouts(
   request: Request,
   env: Env,
@@ -609,7 +687,10 @@ async function patientWorkouts(
 ): Promise<Response> {
   const requestedLimit = Number(new URL(request.url).searchParams.get("limit") ?? 50);
   const limit = Number.isInteger(requestedLimit) ? Math.min(Math.max(requestedLimit, 1), 50) : 50;
+  return json({ workouts: await workoutsForPatient(env, patient.id, limit) });
+}
 
+async function workoutsForPatient(env: Env, patientId: string, limit: number) {
   const sessions = await env.DB.prepare(
     `SELECT ws.id, ws.device_id, COALESCE(d.display_name, ws.device_id) AS device_name,
             ws.participant_name, ws.started_at, ws.completed_at, ws.status,
@@ -618,15 +699,14 @@ async function patientWorkouts(
             COALESCE(SUM(er.actual_reps), 0) AS total_reps,
             COALESCE(SUM(er.target_reps), 0) AS target_reps
        FROM workout_sessions ws
-       JOIN patient_devices pd ON pd.device_id = ws.device_id AND pd.patient_id = ?
        LEFT JOIN devices d ON d.id = ws.device_id
        LEFT JOIN exercise_results er ON er.workout_session_id = ws.id
-      WHERE ws.started_at >= pd.assigned_at
+      WHERE ws.patient_id = ?
       GROUP BY ws.id
       ORDER BY ws.started_at DESC
       LIMIT ?`,
   )
-    .bind(patient.id, limit)
+    .bind(patientId, limit)
     .all<HistoryRow>();
 
   const exercisesBySession = new Map<string, ExerciseRow[]>();
@@ -647,14 +727,182 @@ async function patientWorkouts(
     }
   }
 
+  return sessions.results.map((row) => ({
+    ...mapSession(row, exercisesBySession.get(row.id) ?? []),
+    exerciseCount: Number(row.exercise_count),
+    totalReps: Number(row.total_reps),
+    targetReps: Number(row.target_reps),
+  }));
+}
+
+/* ---------- Staff: patient profiles, plans and notes ---------- */
+
+async function requirePatientRecord(env: Env, patientId: string) {
+  const patient = await env.DB.prepare(
+    "SELECT id, username, display_name, created_at FROM patients WHERE id = ?",
+  )
+    .bind(patientId)
+    .first<{ id: string; username: string; display_name: string; created_at: string }>();
+  if (!patient) throw new ApiError(404, "Patient was not found.");
+  return patient;
+}
+
+async function listPatients(env: Env): Promise<Response> {
+  const rows = await env.DB.prepare(
+    `SELECT p.id, p.username, p.display_name,
+            (SELECT GROUP_CONCAT(device_id, ', ') FROM patient_devices WHERE patient_id = p.id) AS trackers,
+            (SELECT COUNT(*) FROM workout_sessions WHERE patient_id = p.id) AS workout_count,
+            (SELECT MAX(started_at) FROM workout_sessions WHERE patient_id = p.id) AS last_workout_at,
+            (SELECT COUNT(*) FROM patient_exercises WHERE patient_id = p.id) AS custom_exercises
+       FROM patients p
+      ORDER BY p.display_name COLLATE NOCASE, p.username`,
+  ).all<{
+    id: string;
+    username: string;
+    display_name: string;
+    trackers: string | null;
+    workout_count: number;
+    last_workout_at: string | null;
+    custom_exercises: number;
+  }>();
+
   return json({
-    workouts: sessions.results.map((row) => ({
-      ...mapSession(row, exercisesBySession.get(row.id) ?? []),
-      exerciseCount: Number(row.exercise_count),
-      totalReps: Number(row.total_reps),
-      targetReps: Number(row.target_reps),
+    patients: rows.results.map((row) => ({
+      id: row.id,
+      username: row.username,
+      displayName: row.display_name,
+      trackers: row.trackers ? row.trackers.split(", ") : [],
+      workoutCount: Number(row.workout_count),
+      lastWorkoutAt: row.last_workout_at,
+      customPlan: Number(row.custom_exercises) > 0,
     })),
   });
+}
+
+async function patientNotes(env: Env, patientId: string) {
+  const notes = await env.DB.prepare(
+    `SELECT n.id, n.body, n.created_at, s.display_name AS staff_name
+       FROM patient_notes n LEFT JOIN staff_users s ON s.id = n.staff_user_id
+      WHERE n.patient_id = ?
+      ORDER BY n.created_at DESC`,
+  )
+    .bind(patientId)
+    .all<{ id: string; body: string; created_at: string; staff_name: string | null }>();
+  return notes.results.map((row) => ({
+    id: row.id,
+    body: row.body,
+    createdAt: row.created_at,
+    staffName: row.staff_name,
+  }));
+}
+
+async function patientProfile(env: Env, patientId: string): Promise<Response> {
+  const patient = await requirePatientRecord(env, patientId);
+  const [trackers, customRows, notes, workouts] = await Promise.all([
+    env.DB.prepare("SELECT device_id FROM patient_devices WHERE patient_id = ? ORDER BY assigned_at")
+      .bind(patientId)
+      .all<{ device_id: string }>(),
+    env.DB.prepare("SELECT COUNT(*) AS count FROM patient_exercises WHERE patient_id = ?")
+      .bind(patientId)
+      .first<{ count: number }>(),
+    patientNotes(env, patientId),
+    workoutsForPatient(env, patientId, 100),
+  ]);
+
+  return json({
+    patient: {
+      id: patient.id,
+      username: patient.username,
+      displayName: patient.display_name,
+      createdAt: patient.created_at,
+      trackers: trackers.results.map((row) => row.device_id),
+    },
+    plan: await getPatientPlan(env, patientId),
+    customPlan: Number(customRows?.count ?? 0) > 0,
+    defaultPlan: DEFAULT_PLAN,
+    notes,
+    workouts,
+  });
+}
+
+function parsePlan(body: RecordBody): PlanExercise[] {
+  const value = body.exercises;
+  if (!Array.isArray(value) || value.length === 0) {
+    throw new ApiError(400, "Add at least one exercise to the plan.");
+  }
+  if (value.length > MAX_PLAN_EXERCISES) {
+    throw new ApiError(400, `A plan can have at most ${MAX_PLAN_EXERCISES} exercises.`);
+  }
+  return value.map((item, index) => {
+    if (!item || typeof item !== "object" || Array.isArray(item)) {
+      throw new ApiError(400, `Exercise ${index + 1} is not valid.`);
+    }
+    const exercise = item as RecordBody;
+    const name = String(exercise.name ?? "").trim().replace(/\s+/g, " ");
+    if (!EXERCISE_NAME_PATTERN.test(name)) {
+      throw new ApiError(
+        400,
+        `Exercise ${index + 1}: use up to 20 letters, numbers, spaces, hyphens, apostrophes or periods.`,
+      );
+    }
+    const reps = Number(exercise.reps);
+    if (!Number.isInteger(reps) || reps < 1 || reps > 100) {
+      throw new ApiError(400, `${name}: reps must be a whole number from 1 to 100.`);
+    }
+    const style = exercise.style;
+    if (style !== "single" && style !== "double") {
+      throw new ApiError(400, `${name}: choose how the tracker counts it.`);
+    }
+    return { name, reps, style };
+  });
+}
+
+async function savePatientPlan(request: Request, env: Env, patientId: string): Promise<Response> {
+  await requirePatientRecord(env, patientId);
+  const body = await readBody(request);
+  const reset = body.reset === true;
+  const plan = reset ? [] : parsePlan(body);
+
+  await env.DB.batch([
+    env.DB.prepare("DELETE FROM patient_exercises WHERE patient_id = ?").bind(patientId),
+    ...plan.map((exercise, position) =>
+      env.DB
+        .prepare(
+          `INSERT INTO patient_exercises (patient_id, position, exercise_name, target_reps, counting_style)
+           VALUES (?, ?, ?, ?, ?)`,
+        )
+        .bind(patientId, position, exercise.name, exercise.reps, exercise.style),
+    ),
+  ]);
+
+  return json({ plan: reset ? DEFAULT_PLAN : plan, customPlan: !reset });
+}
+
+async function addPatientNote(
+  request: Request,
+  env: Env,
+  patientId: string,
+  staff: StaffSessionRow,
+): Promise<Response> {
+  await requirePatientRecord(env, patientId);
+  const body = await readBody(request);
+  const text = requiredString(body, "body", 2000);
+  const id = crypto.randomUUID();
+  await env.DB.prepare(
+    `INSERT INTO patient_notes (id, patient_id, staff_user_id, body, created_at)
+     VALUES (?, ?, ?, ?, ?)`,
+  )
+    .bind(id, patientId, staff.id, text, new Date().toISOString())
+    .run();
+  return json({ notes: await patientNotes(env, patientId) }, 201);
+}
+
+async function deletePatientNote(env: Env, patientId: string, noteId: string): Promise<Response> {
+  const result = await env.DB.prepare("DELETE FROM patient_notes WHERE id = ? AND patient_id = ?")
+    .bind(noteId, patientId)
+    .run();
+  if (result.meta.changes === 0) throw new ApiError(404, "Note was not found.");
+  return json({ notes: await patientNotes(env, patientId) });
 }
 
 function emptyResponse(status = 204): Response {
@@ -923,6 +1171,28 @@ async function listWorkouts(request: Request, env: Env): Promise<Response> {
   });
 }
 
+// The patient a new workout belongs to: whoever pressed Start on the patient
+// page in the last couple of minutes, or else the tracker's only patient.
+async function workoutPatient(env: Env, deviceId: string): Promise<string | null> {
+  const cutoff = new Date(Date.now() - START_ATTRIBUTION_SECONDS * 1_000).toISOString();
+  const started = await env.DB.prepare(
+    `SELECT patient_id FROM device_commands
+      WHERE device_id = ? AND command = 'start' AND status IN ('sent', 'done')
+        AND patient_id IS NOT NULL AND created_at >= ?
+      ORDER BY created_at DESC LIMIT 1`,
+  )
+    .bind(deviceId, cutoff)
+    .first<{ patient_id: string }>();
+  if (started) return started.patient_id;
+
+  const assigned = await env.DB.prepare(
+    "SELECT patient_id FROM patient_devices WHERE device_id = ? LIMIT 2",
+  )
+    .bind(deviceId)
+    .all<{ patient_id: string }>();
+  return assigned.results.length === 1 ? assigned.results[0].patient_id : null;
+}
+
 async function startWorkout(request: Request, env: Env): Promise<Response> {
   const body = await readBody(request);
   const deviceId = requiredString(body, "deviceId", 100);
@@ -944,6 +1214,8 @@ async function startWorkout(request: Request, env: Env): Promise<Response> {
     }
     return json({ workout: await getSession(env, sessionId), reused: true });
   }
+
+  const patientId = await workoutPatient(env, deviceId);
 
   await env.DB.batch([
     env.DB
@@ -979,10 +1251,10 @@ async function startWorkout(request: Request, env: Env): Promise<Response> {
       .prepare(
         `INSERT INTO workout_sessions
            (id, device_id, participant_name, started_at, status,
-            duration_seconds, created_at, updated_at)
-         VALUES (?, ?, ?, ?, 'active', 0, ?, ?)`,
+            duration_seconds, created_at, updated_at, patient_id)
+         VALUES (?, ?, ?, ?, 'active', 0, ?, ?, ?)`,
       )
-      .bind(sessionId, deviceId, participantName, now, now, now),
+      .bind(sessionId, deviceId, participantName, now, now, now, patientId),
     env.DB
       .prepare(
         `INSERT INTO live_status
@@ -1285,6 +1557,32 @@ async function routeApi(request: Request, env: Env): Promise<Response> {
   if (request.method === "GET" && pathname === "/api/v1/workouts") {
     await requireStaff(request, env);
     return listWorkouts(request, env);
+  }
+
+  // Staff-only patient profiles, plans and notes.
+  if (request.method === "GET" && pathname === "/api/v1/patients") {
+    await requireStaff(request, env);
+    return listPatients(env);
+  }
+  const profileMatch = pathname.match(/^\/api\/v1\/patients\/([^/]+)$/);
+  if (request.method === "GET" && profileMatch) {
+    await requireStaff(request, env);
+    return patientProfile(env, decodeURIComponent(profileMatch[1]));
+  }
+  const planMatch = pathname.match(/^\/api\/v1\/patients\/([^/]+)\/plan$/);
+  if (request.method === "PUT" && planMatch) {
+    await requireStaff(request, env);
+    return savePatientPlan(request, env, decodeURIComponent(planMatch[1]));
+  }
+  const notesMatch = pathname.match(/^\/api\/v1\/patients\/([^/]+)\/notes$/);
+  if (request.method === "POST" && notesMatch) {
+    const staff = await requireStaff(request, env);
+    return addPatientNote(request, env, decodeURIComponent(notesMatch[1]), staff);
+  }
+  const noteMatch = pathname.match(/^\/api\/v1\/patients\/([^/]+)\/notes\/([^/]+)$/);
+  if (request.method === "DELETE" && noteMatch) {
+    await requireStaff(request, env);
+    return deletePatientNote(env, decodeURIComponent(noteMatch[1]), decodeURIComponent(noteMatch[2]));
   }
 
   // Tracker endpoints used by the Arduino bridge. They need no staff login,
