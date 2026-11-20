@@ -113,6 +113,23 @@ async function main() {
   const cookieA = await signIn(a);
   const cookieB = await signIn(b);
 
+  const planPath = "/api/v1/patient/plan";
+  check("assigned plan requires a patient session", (await call("GET", planPath)).status === 401);
+  const defaultPlan = await call("GET", planPath, { cookie: cookieB });
+  check("a patient without a custom plan gets the default", defaultPlan.status === 200 &&
+    defaultPlan.data.plan?.some((exercise) => exercise.name === "Squats" && exercise.reps === 12));
+  runSql(`INSERT INTO patient_exercises (patient_id, position, exercise_name, target_reps, counting_style)
+    VALUES (${sql(a.id)}, 0, 'Seated Curl', 8, 'single');`);
+  const ownPlan = await call("GET", planPath, { cookie: cookieA });
+  check("a patient sees their assigned reps", ownPlan.status === 200 &&
+    ownPlan.data.plan?.length === 1 && ownPlan.data.plan[0].name === "Seated Curl" &&
+    ownPlan.data.plan[0].reps === 8);
+  const otherPlan = await call("GET", planPath + "?patientId=" + encodeURIComponent(a.id), { cookie: cookieB });
+  check("another patient cannot request that plan", otherPlan.status === 200 &&
+    !otherPlan.data.plan?.some((exercise) => exercise.name === "Seated Curl"));
+  runSql(`DELETE FROM patient_exercises WHERE patient_id = ${sql(a.id)};`);
+
+
   // The page itself.
   const page = await call("GET", "/patient/");
   check("patient page is served at /patient/", page.status === 200 && page.text.includes("CCCARE patient"), `status ${page.status}`);
