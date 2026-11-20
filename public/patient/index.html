@@ -62,11 +62,24 @@
         <div>
           <p class="eyebrow">Your tracker</p>
           <h1 id="greeting">Your workout</h1>
-          <p>Start, skip or end your workout here. Your tracker responds within a few seconds.</p>
+          <p>Review your assigned exercises, then start when your tracker is ready.</p>
         </div>
       </div>
 
-      <section id="tracker-list" class="tracker-list" aria-live="polite"></section>
+      <section class="panel patient-plan" aria-labelledby="plan-title">
+        <div class="panel-heading">
+          <div>
+            <p class="eyebrow">Assigned exercises</p>
+            <h2 id="plan-title">Your exercise plan</h2>
+          </div>
+          <button id="refresh-plan" class="button button-secondary button-small" type="button">Refresh plan</button>
+        </div>
+        <p id="plan-status" class="muted" role="status"></p>
+        <ol id="plan-list"></ol>
+      </section>
+
+      <p id="connection-status" class="offline-help" role="status" hidden></p>
+      <section id="tracker-list" class="tracker-list" aria-label="Your trackers"></section>
 
       <section id="no-tracker" class="panel empty-state" hidden>
         <h3>No tracker is assigned to you yet</h3>
@@ -86,9 +99,9 @@
               <tr>
                 <th>Date</th>
                 <th>Status</th>
-                <th>Reps</th>
+                <th>Recorded / target reps</th>
                 <th>Duration</th>
-                <th>Avg. BPM</th>
+                <th>Est. avg. BPM</th>
                 <th><span class="sr-only">Details</span></th>
               </tr>
             </thead>
