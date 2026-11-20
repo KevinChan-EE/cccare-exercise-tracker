@@ -113,3 +113,48 @@
     font-size: 1.5rem;
   }
 }
+
+.patient-plan {
+  padding: clamp(16px, 3vw, 24px);
+  margin-bottom: 22px;
+}
+
+.patient-plan ol {
+  padding-inline-start: 1.6rem;
+  margin: 0;
+}
+
+.patient-plan li {
+  padding: 10px 0;
+}
+
+.patient-plan li + li {
+  border-top: 1px solid rgba(160, 180, 200, 0.18);
+}
+
+.patient-plan li strong {
+  overflow-wrap: anywhere;
+}
+
+.patient-plan li span {
+  margin-inline-start: 12px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+#plan-status:empty {
+  display: none;
+}
+
+#connection-status {
+  margin-bottom: 16px;
+}
+
+.patient-history td[data-label="Reps"] {
+  white-space: normal;
+}
+
+.patient-history td[data-label="Reps"] small {
+  display: block;
+  color: var(--muted);
+}
