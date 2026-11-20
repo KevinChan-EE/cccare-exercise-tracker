@@ -1538,6 +1538,10 @@ async function routeApi(request: Request, env: Env): Promise<Response> {
   if (request.method === "POST" && pathname === "/api/v1/patient/commands") {
     return queuePatientCommand(request, env, await requirePatient(request, env));
   }
+  if (request.method === "GET" && pathname === "/api/v1/patient/plan") {
+    const patient = await requirePatient(request, env);
+    return json({ plan: await getPatientPlan(env, patient.id) });
+  }
   if (request.method === "GET" && pathname === "/api/v1/patient/status") {
     return patientStatus(env, await requirePatient(request, env));
   }
