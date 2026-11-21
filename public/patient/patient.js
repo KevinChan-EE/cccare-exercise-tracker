@@ -422,7 +422,7 @@ function renderBigView(trackers, serverTime) {
   elements.bigView.dataset.state = viewState;
 
   elements.bigExercise.textContent = {
-    offline: "Tracker offline",
+    offline: "",
     in_use: "Tracker in use",
     active: active ? live.exerciseName || "Getting ready" : "",
     finished: "Workout finished",
@@ -444,8 +444,8 @@ function renderBigView(trackers, serverTime) {
   state.bigViewReps = reps;
 
   elements.bigTarget.textContent = {
-    offline: "Check that the tracker is switched on",
-    in_use: "Someone else is using this tracker",
+    offline: "Turn on the tracker to start",
+    in_use: "Someone else is using it",
     active: active ? `of ${live.targetReps} reps` : "",
     finished: "Great work!",
     ready: "Press Start to begin",

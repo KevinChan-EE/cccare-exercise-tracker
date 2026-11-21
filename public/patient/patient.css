@@ -196,12 +196,17 @@ body.big-view-open {
   color: var(--text);
 }
 
-/* Top: exercise on the left, time and close on the right. */
+/* Top: exercise on the left, time in the centre, close on the right. The
+   two equal outer columns keep the time centred on the screen. */
 .big-top {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto auto;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
   align-items: center;
   gap: clamp(14px, 2.5vw, 36px);
+}
+
+.big-close {
+  justify-self: end;
 }
 
 .big-exercise,
