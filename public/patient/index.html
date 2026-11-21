@@ -67,6 +67,7 @@
           <h1 id="greeting">Your workout</h1>
           <p>Review your assigned exercises, then start when your tracker is ready.</p>
         </div>
+        <button id="voice-toggle" class="button button-secondary voice-toggle" type="button" aria-pressed="false">🔈 Voice off</button>
       </div>
 
       <section class="panel patient-plan" aria-labelledby="plan-title">
@@ -134,7 +135,10 @@
       <header class="big-top">
         <h2 id="big-exercise" class="big-exercise">Ready when you are</h2>
         <p class="big-time"><span class="sr-only">Time </span><span id="big-time">00:00</span></p>
-        <button id="big-close" class="big-close" type="button" aria-label="Close full screen">×</button>
+        <div class="big-top-actions">
+          <button id="big-voice" class="big-close big-voice" type="button" aria-pressed="false" aria-label="Turn voice on">🔇</button>
+          <button id="big-close" class="big-close" type="button" aria-label="Close full screen">×</button>
+        </div>
       </header>
 
       <div class="big-middle">

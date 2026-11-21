@@ -205,8 +205,32 @@ body.big-view-open {
   gap: clamp(14px, 2.5vw, 36px);
 }
 
-.big-close {
+.big-top-actions {
+  display: flex;
   justify-self: end;
+  gap: 10px;
+}
+
+/* ---------- Voice ---------- */
+
+.voice-toggle {
+  flex: 0 0 auto;
+  min-height: 48px;
+}
+
+.voice-toggle.on {
+  border-color: rgba(37, 224, 192, 0.45);
+  background: var(--cyan-soft);
+  color: var(--cyan);
+}
+
+.big-voice {
+  font-size: 1.35rem;
+}
+
+.big-voice.on {
+  border-color: rgba(37, 224, 192, 0.45);
+  background: var(--cyan-soft);
 }
 
 .big-exercise,
