@@ -23,6 +23,12 @@ const state = {
   workouts: [],
   trackerHtml: "",
   shownSeconds: new Map(),
+  // Full-screen live count: which tracker it shows, and the last reps shown
+  // (to make the number pop when a rep is counted).
+  bigViewDevice: null,
+  bigViewReps: null,
+  lastTrackers: [],
+  lastServerTime: null,
 };
 
 const $ = (selector) => document.querySelector(selector);
@@ -49,6 +55,17 @@ function cacheElements() {
     dialog: $("#workout-dialog"),
     dialogContent: $("#workout-dialog-content"),
     toast: $("#toast"),
+    bigView: $("#big-view"),
+    bigExercise: $("#big-exercise"),
+    bigTime: $("#big-time"),
+    bigClose: $("#big-close"),
+    bigReps: $("#big-reps"),
+    bigTarget: $("#big-target"),
+    bigBpm: $("#big-bpm"),
+    bigStart: $("#big-start"),
+    bigSkip: $("#big-skip"),
+    bigEnd: $("#big-end"),
+    bigProgress: $("#big-progress"),
   });
 }
 
@@ -104,6 +121,8 @@ function showSignedIn(patient) {
 }
 
 function showSignedOut(message = "") {
+  closeBigView();
+  state.lastTrackers = [];
   state.patient = null;
   clearInterval(state.timer);
   state.timer = null;
@@ -228,6 +247,7 @@ async function loadStatus() {
     elements.connectionStatus.textContent = "Could not refresh tracker status. Workout controls are paused until the connection returns.";
     elements.connectionStatus.hidden = false;
     elements.trackerList.querySelectorAll("[data-command]").forEach((button) => { button.disabled = true; });
+    elements.bigView.querySelectorAll("[data-command]").forEach((button) => { button.disabled = true; });
     state.trackerHtml = "";
   } finally {
     state.statusLoading = false;
@@ -267,7 +287,8 @@ function displayedSeconds(live, serverTime) {
   return shown;
 }
 
-function trackerCard(tracker, serverTime) {
+// Shared by the tracker card and the full-screen view.
+function trackerFlags(tracker) {
   const live = tracker.live;
   const liveState = live?.state ?? "ready";
   const active = liveState === "active";
@@ -277,6 +298,11 @@ function trackerCard(tracker, serverTime) {
   const sending = state.sending.has(tracker.deviceId);
   const waiting = ["pending", "sent"].includes(tracker.lastCommand?.status);
   const busy = sending || waiting || !tracker.online || inUse;
+  return { live, liveState, active, finished, inUse, busy };
+}
+
+function trackerCard(tracker, serverTime) {
+  const { live, liveState, active, finished, inUse, busy } = trackerFlags(tracker);
 
   const percentage = active && live.targetReps
     ? Math.min(100, Math.round((live.currentReps / live.targetReps) * 100))
@@ -308,13 +334,15 @@ function trackerCard(tracker, serverTime) {
         <p>${escapeHtml(message)}</p>
       </div>
 
-      <div class="live-numbers">
+      <div class="live-numbers" data-big-view="${deviceId}" role="button" tabindex="0"
+        aria-label="Show the live rep count full screen" title="Show the live rep count full screen">
         <div><strong>${active ? escapeHtml(live.currentReps) : "–"}</strong><span>of ${active ? escapeHtml(live.targetReps) : "–"} reps</span></div>
         <div><strong>${active && live.bpm ? escapeHtml(live.bpm) : "–"}</strong><span>estimated BPM</span></div>
         <div><strong>${active ? formatDuration(displayedSeconds(live, serverTime)) : finished ? formatDuration(live.elapsedSeconds) : "00:00"}</strong><span>time</span></div>
       </div>
 
       <div class="card-progress"><i style="width:${percentage}%"></i></div>
+      <button class="text-button big-view-link" type="button" data-big-view="${deviceId}">⤢ Show the count full screen</button>
 
       <div class="patient-controls">
         <button class="button button-primary start-button" type="button" data-command="start" data-device-id="${deviceId}"
@@ -346,6 +374,94 @@ function renderTrackers(trackers, serverTime) {
       if (replacement && !replacement.disabled) replacement.focus({ preventScroll: true });
     }
     state.trackerHtml = html;
+  }
+  state.lastTrackers = trackers;
+  state.lastServerTime = serverTime;
+  renderBigView(trackers, serverTime);
+}
+
+/* ---------- Full-screen live count ---------- */
+
+function openBigView(deviceId) {
+  state.bigViewDevice = deviceId;
+  state.bigViewReps = null;
+  elements.bigView.hidden = false;
+  document.body.classList.add("big-view-open");
+  // Real full screen suits a projector. Some browsers (iPhone Safari) do not
+  // allow it, and the view still covers the whole page there.
+  try {
+    document.documentElement.requestFullscreen?.()?.catch(() => {});
+  } catch {
+    // Not supported.
+  }
+  renderBigView(state.lastTrackers, state.lastServerTime);
+  elements.bigClose.focus();
+}
+
+function closeBigView() {
+  if (!state.bigViewDevice) return;
+  const deviceId = state.bigViewDevice;
+  state.bigViewDevice = null;
+  state.bigViewReps = null;
+  elements.bigView.hidden = true;
+  document.body.classList.remove("big-view-open");
+  if (document.fullscreenElement) document.exitFullscreen?.().catch(() => {});
+  // Return keyboard focus to the box that opened it.
+  elements.trackerList.querySelector(`.live-numbers[data-big-view="${CSS.escape(deviceId)}"]`)?.focus({ preventScroll: true });
+}
+
+function renderBigView(trackers, serverTime) {
+  if (!state.bigViewDevice) return;
+  const tracker = trackers.find((item) => item.deviceId === state.bigViewDevice);
+  if (!tracker) {
+    closeBigView();
+    return;
+  }
+  const { live, active, finished, inUse, busy } = trackerFlags(tracker);
+  const viewState = !tracker.online ? "offline" : inUse ? "in_use" : active ? "active" : finished ? "finished" : "ready";
+  elements.bigView.dataset.state = viewState;
+
+  elements.bigExercise.textContent = {
+    offline: "Tracker offline",
+    in_use: "Tracker in use",
+    active: active ? live.exerciseName || "Getting ready" : "",
+    finished: "Workout finished",
+    ready: "Ready when you are",
+  }[viewState];
+  elements.bigTime.textContent = active
+    ? formatDuration(displayedSeconds(live, serverTime))
+    : finished ? formatDuration(live.elapsedSeconds) : "00:00";
+
+  const reps = active ? Number(live.currentReps) || 0 : null;
+  elements.bigReps.textContent = active ? String(reps) : finished ? "Done!" : "0";
+  elements.bigReps.classList.toggle("word", !active && finished);
+  // Pop the number each time a rep is counted.
+  if (active && state.bigViewReps !== null && reps > state.bigViewReps) {
+    elements.bigReps.classList.remove("bump");
+    void elements.bigReps.offsetWidth;
+    elements.bigReps.classList.add("bump");
+  }
+  state.bigViewReps = reps;
+
+  elements.bigTarget.textContent = {
+    offline: "Check that the tracker is switched on",
+    in_use: "Someone else is using this tracker",
+    active: active ? `of ${live.targetReps} reps` : "",
+    finished: "Great work!",
+    ready: "Press Start to begin",
+  }[viewState];
+  elements.bigBpm.textContent = active && live.bpm ? String(live.bpm) : "–";
+  elements.bigProgress.style.width =
+    `${active && live.targetReps ? Math.min(100, Math.round((reps / live.targetReps) * 100)) : 0}%`;
+
+  // Start when idle; Skip and End during a workout.
+  elements.bigStart.hidden = active;
+  elements.bigSkip.hidden = !active;
+  elements.bigEnd.hidden = !active;
+  elements.bigStart.textContent = finished ? "Start new workout" : "Start workout";
+  for (const button of [elements.bigStart, elements.bigSkip, elements.bigEnd]) {
+    button.dataset.deviceId = tracker.deviceId;
+    button.disabled = busy;
   }
 }
 
@@ -460,8 +576,31 @@ function bindEvents() {
       sendCommand(commandButton);
       return;
     }
+    const bigViewTarget = event.target.closest("[data-big-view]");
+    if (bigViewTarget) {
+      openBigView(bigViewTarget.dataset.bigView);
+      return;
+    }
     const workoutButton = event.target.closest("[data-workout-id]");
     if (workoutButton) openWorkout(workoutButton.dataset.workoutId);
+  });
+
+  elements.bigClose.addEventListener("click", closeBigView);
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && state.bigViewDevice) {
+      closeBigView();
+      return;
+    }
+    // The live numbers box acts as a button for keyboard users too.
+    const box = event.target.closest?.(".live-numbers[data-big-view]");
+    if (box && (event.key === "Enter" || event.key === " ")) {
+      event.preventDefault();
+      openBigView(box.dataset.bigView);
+    }
+  });
+  // Leaving browser full screen (for example with Esc) also closes the view.
+  document.addEventListener("fullscreenchange", () => {
+    if (!document.fullscreenElement && state.bigViewDevice) closeBigView();
   });
 }
 

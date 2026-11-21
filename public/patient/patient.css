@@ -158,3 +158,230 @@
   display: block;
   color: var(--muted);
 }
+
+/* ---------- Full-screen live count ---------- */
+
+/* The live numbers box opens the full-screen view. */
+.patient-card .live-numbers[data-big-view] {
+  cursor: pointer;
+  border-radius: 14px;
+  transition: background 0.15s ease, box-shadow 0.15s ease;
+}
+
+.patient-card .live-numbers[data-big-view]:hover,
+.patient-card .live-numbers[data-big-view]:focus-visible {
+  background: rgba(255, 255, 255, 0.04);
+  box-shadow: 0 0 0 1px var(--line-strong);
+  outline: none;
+}
+
+.big-view-link {
+  margin-top: 10px;
+}
+
+body.big-view-open {
+  overflow: hidden;
+}
+
+.big-view {
+  --side: clamp(170px, 18vw, 300px);
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  gap: clamp(12px, 2vh, 24px);
+  padding: clamp(16px, 3vw, 44px);
+  background: radial-gradient(circle at 50% 45%, #10222a 0%, var(--bg) 70%);
+  color: var(--text);
+}
+
+/* Top: exercise on the left, time and close on the right. */
+.big-top {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: clamp(14px, 2.5vw, 36px);
+}
+
+.big-exercise,
+.big-time {
+  margin: 0;
+  font-family: "Manrope", sans-serif;
+  font-size: clamp(1.6rem, 5vw, 4.6rem);
+  font-weight: 800;
+  letter-spacing: -0.03em;
+  line-height: 1.05;
+}
+
+.big-exercise {
+  overflow-wrap: anywhere;
+}
+
+.big-time {
+  color: var(--cyan);
+  font-variant-numeric: tabular-nums;
+}
+
+.big-close {
+  width: 54px;
+  height: 54px;
+  border: 1px solid var(--line-strong);
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--text);
+  font-size: 1.9rem;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.big-close:hover,
+.big-close:focus-visible {
+  background: rgba(255, 255, 255, 0.1);
+}
+
+/* Middle: the number centred, the buttons on the right. An empty column
+   on the left as wide as the buttons keeps the number in the true centre. */
+.big-middle {
+  display: grid;
+  grid-template-columns: var(--side) minmax(0, 1fr) var(--side);
+  align-items: center;
+  gap: clamp(12px, 2vw, 32px);
+  min-height: 0;
+}
+
+.big-middle::before {
+  content: "";
+}
+
+.big-count {
+  display: grid;
+  justify-items: center;
+  text-align: center;
+}
+
+.big-count p {
+  margin: 0;
+}
+
+.big-reps {
+  font-family: "Manrope", sans-serif;
+  font-size: min(54vh, 34vw);
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.05em;
+  line-height: 0.9;
+  text-shadow: 0 0 80px rgba(37, 224, 192, 0.28);
+}
+
+.big-reps.word {
+  font-size: min(24vh, 16vw);
+  color: var(--success);
+}
+
+.big-view:is([data-state="ready"], [data-state="offline"], [data-state="in_use"]) .big-reps {
+  color: var(--muted);
+  opacity: 0.45;
+  text-shadow: none;
+}
+
+.big-reps.bump {
+  animation: big-bump 0.4s ease-out;
+}
+
+@keyframes big-bump {
+  0% {
+    color: var(--cyan);
+    transform: scale(1.12);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+.big-target {
+  margin-top: 1vh !important;
+  color: var(--muted);
+  font-size: clamp(1.1rem, 3vw, 2.6rem);
+  font-weight: 700;
+}
+
+.big-bpm {
+  display: flex;
+  align-items: baseline;
+  gap: 0.35em;
+  margin-top: 2.5vh !important;
+  color: var(--pink);
+  font-family: "Manrope", sans-serif;
+  font-size: clamp(1.5rem, 5vw, 4.4rem);
+  font-weight: 800;
+}
+
+.big-bpm small {
+  color: var(--muted);
+  font-size: 0.45em;
+  font-weight: 700;
+}
+
+.big-controls {
+  display: grid;
+  align-content: center;
+  gap: 16px;
+}
+
+.big-controls .button {
+  justify-content: center;
+  min-height: clamp(64px, 13vh, 130px);
+  font-size: clamp(1rem, 1.9vw, 1.6rem);
+}
+
+.big-progress {
+  height: 12px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.big-progress i {
+  display: block;
+  width: 0;
+  height: 100%;
+  background: linear-gradient(90deg, var(--cyan), var(--violet));
+  transition: width 0.4s ease;
+}
+
+/* Phones and tall screens: buttons go under the number. */
+@media (max-width: 720px), (orientation: portrait) {
+  .big-middle {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) auto;
+  }
+
+  .big-middle::before {
+    display: none;
+  }
+
+  .big-reps {
+    font-size: min(42vh, 58vw);
+  }
+
+  .big-controls {
+    grid-auto-columns: minmax(0, 1fr);
+    grid-auto-flow: column;
+  }
+
+  .big-controls .button {
+    min-height: 64px;
+  }
+
+  .big-close {
+    width: 46px;
+    height: 46px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .big-reps.bump {
+    animation: none;
+  }
+}
