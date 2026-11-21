@@ -237,6 +237,40 @@ body[data-auth="signed-in"] .login-screen {
   margin-bottom: 22px;
 }
 
+/* Staff | Patient switch on both sign-in pages. */
+.login-switch {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  margin-bottom: 22px;
+  padding: 4px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.025);
+}
+
+.login-switch a {
+  padding: 10px 12px;
+  border-radius: 10px;
+  color: var(--muted);
+  font-weight: 700;
+  text-align: center;
+  text-decoration: none;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.login-switch a:hover,
+.login-switch a:focus-visible {
+  color: var(--text);
+  background: rgba(255, 255, 255, 0.05);
+  outline: none;
+}
+
+.login-switch a[aria-current="page"] {
+  background: var(--cyan-soft);
+  color: var(--cyan);
+}
+
 .login-card h1 {
   margin: 4px 0 8px;
   font-family: "Manrope", sans-serif;

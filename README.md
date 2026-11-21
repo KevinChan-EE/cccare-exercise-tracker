@@ -97,7 +97,7 @@ Deleting a session permanently removes it and its exercise results. It cannot be
 
 ### Patient page
 
-Patients sign in at `/patient` (for example `http://localhost:8787/patient`) with their own username and password. They see only the tracker assigned to them:
+The sign-in page has a **Staff | Patient** switch. Patients choose **Patient** (or go straight to `/patient`) and sign in with their own username and password. They see only the tracker assigned to them:
 
 - A live card with the current exercise, reps, heart rate and time, plus **Start**, **Skip** and **End** buttons. A button press reaches the Arduino through the laptop bridge, usually within 2 seconds, and the card shows whether the Arduino accepted it.
 - **Tracker offline** when the bridge has not checked in for 20 seconds, either because it is stopped or because it cannot reach the Arduino. The buttons are switched off while offline.
