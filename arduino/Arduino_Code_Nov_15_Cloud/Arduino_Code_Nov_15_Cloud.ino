@@ -459,8 +459,14 @@ void checkPulseSensorConnection() {
   if (!pulseSensorConnected) {
     if (now - lastPulseReconnectAttempt < PULSE_RECONNECT_INTERVAL) return;
     lastPulseReconnectAttempt = now;
-    Serial.println("Trying to reconnect pulse sensor...");
-    if (!initializePulseSensor()) Serial.println("Pulse sensor still disconnected");
+    // The tracker works without the pulse sensor, so keep retrying quietly:
+    // report the first failed attempt, then about every 30 seconds.
+    static unsigned long failedAttempts = 0;
+    if (initializePulseSensor()) {
+      failedAttempts = 0;
+    } else if (failedAttempts++ % 15 == 0) {
+      Serial.println("Pulse sensor not connected; reps still count, heart rate is skipped");
+    }
     return;
   }
 
@@ -1190,7 +1196,7 @@ function render(s){
   $('reps').textContent=s.currentReps;
   $('target').textContent=s.targetReps;
   $('timer').textContent=formatTime(s.elapsedSeconds);
-  $('bpm').textContent=!s.pulseSensorConnected?'Sensor disconnected':(!s.fingerPresent?'No finger':(s.bpm>0?s.bpm+' BPM':'Detecting...'));
+  $('bpm').textContent=!s.pulseSensorConnected?'Not connected':(!s.fingerPresent?'No finger':(s.bpm>0?s.bpm+' BPM':'Detecting...'));
   updateVoice(s);
 
   $('summary').innerHTML='';
@@ -1810,7 +1816,7 @@ void printCloudOnOLED() {
 
 void printLivePulseOnOLED() {
   if (!pulseSensorConnected) {
-    display.println("Pulse: WIRE ERROR");
+    display.println("Pulse: not connected");
   } else if (!fingerPresent) {
     display.println("Pulse: No Finger");
   } else if (beatAvg == 0) {
@@ -2008,15 +2014,22 @@ void checkI2cBus() {
   else if (i2cOneDownSince == 0) i2cOneDownSince = now;
   if (!oneDown) return;
 
-  bool due = (bothDown && now - i2cBothDownSince >= I2C_TROUBLE_BEFORE_RECOVERY) ||
-             now - i2cOneDownSince >= I2C_SINGLE_TROUBLE_BEFORE_RECOVERY;
-  if (!due || (lastI2cRecovery != 0 && now - lastI2cRecovery < I2C_RECOVERY_INTERVAL)) return;
+  bool bothDue = bothDown && now - i2cBothDownSince >= I2C_TROUBLE_BEFORE_RECOVERY;
+  bool oneDue = now - i2cOneDownSince >= I2C_SINGLE_TROUBLE_BEFORE_RECOVERY;
+  if (!bothDue && !oneDue) return;
+  if (lastI2cRecovery != 0 && now - lastI2cRecovery < I2C_RECOVERY_INTERVAL) return;
+
+  // With one sensor missing and the other working, the bus is only stuck if
+  // SDA is held low. Otherwise that sensor is simply unplugged (the tracker
+  // runs without the pulse sensor), so leave the working one alone.
+  bool sdaLow = digitalRead(SDA) == LOW;
+  if (!bothDue && !sdaLow) return;
+
   lastI2cRecovery = now;
   sensorRecoveries++;
 
   Serial.print("I2C bus stuck (SDA ");
-  pinMode(SDA, INPUT_PULLUP);
-  Serial.print(digitalRead(SDA) == LOW ? "held low" : "high");
+  Serial.print(sdaLow ? "held low" : "high");
   Serial.println("); freeing it and restarting the sensors");
   recoverI2cBus();
 
@@ -2051,11 +2064,11 @@ void setup() {
   }
 
   if (!initializePulseSensor()) {
-    Serial.println("MAX30102 not found; reconnect its wires to retry");
+    Serial.println("MAX30102 not found; reps still count without it. Reconnect its wires to add heart rate");
     display.clearDisplay();
     display.setCursor(0, 0);
-    display.println("Pulse: WIRE ERROR");
-    display.println("Reconnect sensor");
+    display.println("Pulse: not connected");
+    display.println("Reps still count");
     display.display();
   }
 
