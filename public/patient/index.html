@@ -129,6 +129,30 @@
       <div id="workout-dialog-content"></div>
     </dialog>
 
+    <!-- Full-screen live count for showing the tracker to a room. -->
+    <section id="big-view" class="big-view" role="dialog" aria-modal="true" aria-labelledby="big-exercise" data-state="ready" hidden>
+      <header class="big-top">
+        <h2 id="big-exercise" class="big-exercise">Ready when you are</h2>
+        <p class="big-time"><span class="sr-only">Time </span><span id="big-time">00:00</span></p>
+        <button id="big-close" class="big-close" type="button" aria-label="Close full screen">×</button>
+      </header>
+
+      <div class="big-middle">
+        <div class="big-count" aria-live="polite">
+          <p id="big-reps" class="big-reps">0</p>
+          <p id="big-target" class="big-target">Press Start to begin</p>
+          <p class="big-bpm"><span aria-hidden="true">♥</span> <strong id="big-bpm">–</strong> <small>BPM</small></p>
+        </div>
+        <div class="big-controls">
+          <button id="big-start" class="button button-primary" type="button" data-command="start">Start workout</button>
+          <button id="big-skip" class="button button-secondary" type="button" data-command="skip" hidden>Skip exercise</button>
+          <button id="big-end" class="button button-danger" type="button" data-command="end" hidden>End workout</button>
+        </div>
+      </div>
+
+      <div class="big-progress"><i id="big-progress"></i></div>
+    </section>
+
     <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
     <script type="module" src="/patient/patient.js"></script>
