@@ -29,7 +29,13 @@ const state = {
   bigViewReps: null,
   lastTrackers: [],
   lastServerTime: null,
+  // Voice: whether it is on, and what has already been said for the current
+  // workout, so each rep and message is spoken once.
+  voice: { enabled: false, sessionId: null, exerciseIndex: null, reps: 0, message: "" },
 };
+
+const VOICE_KEY = "cccare-patient-voice";
+const voiceSupported = "speechSynthesis" in window && "SpeechSynthesisUtterance" in window;
 
 const $ = (selector) => document.querySelector(selector);
 const elements = {};
@@ -66,6 +72,8 @@ function cacheElements() {
     bigSkip: $("#big-skip"),
     bigEnd: $("#big-end"),
     bigProgress: $("#big-progress"),
+    voiceToggle: $("#voice-toggle"),
+    bigVoice: $("#big-voice"),
   });
 }
 
@@ -122,6 +130,8 @@ function showSignedIn(patient) {
 
 function showSignedOut(message = "") {
   closeBigView();
+  if (voiceSupported) window.speechSynthesis.cancel();
+  Object.assign(state.voice, { sessionId: null, exerciseIndex: null, reps: 0, message: "" });
   state.lastTrackers = [];
   state.patient = null;
   clearInterval(state.timer);
@@ -378,6 +388,87 @@ function renderTrackers(trackers, serverTime) {
   state.lastTrackers = trackers;
   state.lastServerTime = serverTime;
   renderBigView(trackers, serverTime);
+  updateVoice(trackers);
+}
+
+/* ---------- Voice ---------- */
+
+function loadVoicePreference() {
+  try {
+    state.voice.enabled = voiceSupported && localStorage.getItem(VOICE_KEY) === "on";
+  } catch {
+    // Storage can be blocked; voice then starts off.
+  }
+  updateVoiceButtons();
+}
+
+function setVoice(enabled) {
+  state.voice.enabled = voiceSupported && enabled;
+  try {
+    localStorage.setItem(VOICE_KEY, state.voice.enabled ? "on" : "off");
+  } catch {
+    // Not remembered, but still works for this visit.
+  }
+  if (voiceSupported) window.speechSynthesis.cancel();
+  // Saying something straight away confirms the speaker works. Browsers also
+  // only allow speech after a click, and this runs from one.
+  speak("Voice on.");
+  updateVoiceButtons();
+}
+
+function updateVoiceButtons() {
+  const on = state.voice.enabled;
+  elements.voiceToggle.hidden = !voiceSupported;
+  elements.bigVoice.hidden = !voiceSupported;
+  elements.voiceToggle.textContent = on ? "🔊 Voice on" : "🔈 Voice off";
+  elements.bigVoice.textContent = on ? "🔊" : "🔇";
+  elements.bigVoice.setAttribute("aria-label", on ? "Turn voice off" : "Turn voice on");
+  for (const button of [elements.voiceToggle, elements.bigVoice]) {
+    button.setAttribute("aria-pressed", String(on));
+    button.classList.toggle("on", on);
+  }
+}
+
+function speak(text, { interrupt = false } = {}) {
+  if (!state.voice.enabled || !voiceSupported) return;
+  const clean = String(text ?? "").trim();
+  if (!clean || clean.length > 200) return;
+  // A new rep number cuts off whatever is still being said so the count keeps up.
+  if (interrupt) window.speechSynthesis.cancel();
+  window.speechSynthesis.resume(); // Chrome can be left paused
+  window.speechSynthesis.speak(new SpeechSynthesisUtterance(clean));
+}
+
+// Says each new rep and each new coaching message from the tracker
+// ("Next exercise: ...", "Halfway done", "Workout complete") once. What has
+// been said is tracked even while voice is off, so turning it on does not
+// replay old messages.
+function updateVoice(trackers) {
+  const voice = state.voice;
+  const tracker = trackers.find((item) => item.live?.mine && item.live.sessionId);
+  if (!tracker) {
+    voice.sessionId = null;
+    return;
+  }
+  const live = tracker.live;
+  const reps = Number(live.currentReps) || 0;
+  const message = live.message || "";
+
+  if (live.sessionId !== voice.sessionId) {
+    // A workout seen for the first time: greet it if it is running, but stay
+    // quiet about one that finished before the page was opened.
+    Object.assign(voice, { sessionId: live.sessionId, exerciseIndex: live.exerciseIndex, reps, message });
+    if (live.state === "active") speak(message);
+    return;
+  }
+  if (live.exerciseIndex !== voice.exerciseIndex) {
+    voice.exerciseIndex = live.exerciseIndex;
+    voice.reps = 0;
+  }
+  if (live.state === "active" && reps > voice.reps) speak(String(reps), { interrupt: true });
+  voice.reps = reps;
+  if (message && message !== voice.message) speak(message);
+  voice.message = message;
 }
 
 /* ---------- Full-screen live count ---------- */
@@ -586,6 +677,8 @@ function bindEvents() {
   });
 
   elements.bigClose.addEventListener("click", closeBigView);
+  elements.voiceToggle.addEventListener("click", () => setVoice(!state.voice.enabled));
+  elements.bigVoice.addEventListener("click", () => setVoice(!state.voice.enabled));
   document.addEventListener("keydown", (event) => {
     if (event.key === "Escape" && state.bigViewDevice) {
       closeBigView();
@@ -607,6 +700,7 @@ function bindEvents() {
 async function initialize() {
   cacheElements();
   bindEvents();
+  loadVoicePreference();
   try {
     const { patient } = await api.me();
     showSignedIn(patient);

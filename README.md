@@ -102,6 +102,8 @@ The sign-in page has a **Staff | Patient** switch. Patients choose **Patient** (
 - A live card with the current exercise, reps, heart rate and time, plus **Start**, **Skip** and **End** buttons. A button press reaches the Arduino through the laptop bridge, usually within 2 seconds, and the card shows whether the Arduino accepted it.
 - **Tracker offline** when the bridge has not checked in for 20 seconds, either because it is stopped or because it cannot reach the Arduino. The buttons are switched off while offline.
 - Their past workouts, with each exercise's reps. History covers every workout on their tracker from the time it was assigned to them.
+- A **full-screen view** (click the live numbers box) that shows the rep count large enough for a room, with the exercise and time at the top, BPM underneath, and Start, Skip and End on the side.
+- **Voice** (the "Voice off / on" button, or the speaker button in the full-screen view). When on, the page says each new rep number and reads the tracker's coaching messages, such as "Next exercise" and "Workout complete". Browsers only allow speech after a click on the page, and the setting is remembered on that device.
 
 ### Patient accounts
 
