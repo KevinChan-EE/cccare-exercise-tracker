@@ -7,6 +7,7 @@ const api = {
     request("/patient/auth/login", { method: "POST", body: JSON.stringify({ username, password }) }),
   logout: () => request("/patient/auth/logout", { method: "POST" }),
   me: () => request("/patient/auth/me", { method: "GET" }),
+  plan: () => request("/patient/plan", { method: "GET" }),
   status: () => request("/patient/status", { method: "GET" }),
   workouts: () => request("/patient/workouts?limit=50", { method: "GET" }),
   command: (command, deviceId) =>
@@ -39,6 +40,10 @@ function cacheElements() {
     logoutButton: $("#logout-button"),
     trackerList: $("#tracker-list"),
     noTracker: $("#no-tracker"),
+    connectionStatus: $("#connection-status"),
+    planList: $("#plan-list"),
+    planStatus: $("#plan-status"),
+    refreshPlan: $("#refresh-plan"),
     historyBody: $("#history-body"),
     historyEmpty: $("#history-empty"),
     dialog: $("#workout-dialog"),
@@ -91,6 +96,7 @@ function showSignedIn(patient) {
   elements.patientName.textContent = name;
   elements.greeting.textContent = `Hi, ${name.split(" ")[0]}`;
 
+  loadPlan();
   loadStatus();
   loadHistory();
   clearInterval(state.timer);
@@ -102,8 +108,16 @@ function showSignedOut(message = "") {
   clearInterval(state.timer);
   state.timer = null;
   state.liveStates.clear();
+  state.sending.clear();
   state.shownSeconds.clear();
   state.workouts = [];
+  elements.planList.replaceChildren();
+  elements.planStatus.textContent = "";
+  elements.refreshPlan.disabled = false;
+  elements.connectionStatus.hidden = true;
+  elements.connectionStatus.textContent = "";
+  elements.patientName.textContent = "";
+  elements.greeting.textContent = "Your workout";
   if (elements.dialog.open) elements.dialog.close();
   elements.trackerList.innerHTML = "";
   state.trackerHtml = "";
@@ -161,13 +175,45 @@ async function handleLogout() {
   showSignedOut();
 }
 
+/* ---------- Assigned plan ---------- */
+
+async function loadPlan() {
+  const patient = state.patient;
+  if (!patient || elements.refreshPlan.disabled) return;
+  elements.refreshPlan.disabled = true;
+  elements.planStatus.textContent = "Loading your exercise plan…";
+  elements.planList.replaceChildren();
+  try {
+    const { plan } = await api.plan();
+    if (state.patient !== patient) return;
+    for (const exercise of plan) {
+      const item = document.createElement("li");
+      const name = document.createElement("strong");
+      name.textContent = exercise.name;
+      const target = document.createElement("span");
+      target.textContent = `${exercise.reps} reps`;
+      item.append(name, target);
+      elements.planList.append(item);
+    }
+    elements.planStatus.textContent = plan.length ? "" : "No exercises are assigned yet.";
+  } catch (error) {
+    if (state.patient !== patient || handleAuthError(error)) return;
+    elements.planStatus.textContent = "Could not load your plan. Select Refresh plan to try again.";
+  } finally {
+    if (state.patient === patient) elements.refreshPlan.disabled = false;
+  }
+}
+
 /* ---------- Live tracker ---------- */
 
 async function loadStatus() {
   if (state.statusLoading || !state.patient) return;
+  const patient = state.patient;
   state.statusLoading = true;
   try {
     const { trackers, serverTime } = await api.status();
+    if (state.patient !== patient) return;
+    elements.connectionStatus.hidden = true;
     renderTrackers(trackers, serverTime);
 
     // Refresh history when a workout finishes, so it shows up straight away.
@@ -178,8 +224,11 @@ async function loadStatus() {
       state.liveStates.set(tracker.deviceId, liveState);
     }
   } catch (error) {
-    if (handleAuthError(error)) return;
-    showToast(error.message, "error");
+    if (state.patient !== patient || handleAuthError(error)) return;
+    elements.connectionStatus.textContent = "Could not refresh tracker status. Workout controls are paused until the connection returns.";
+    elements.connectionStatus.hidden = false;
+    elements.trackerList.querySelectorAll("[data-command]").forEach((button) => { button.disabled = true; });
+    state.trackerHtml = "";
   } finally {
     state.statusLoading = false;
   }
@@ -231,7 +280,7 @@ function trackerCard(tracker, serverTime) {
 
   const percentage = active && live.targetReps
     ? Math.min(100, Math.round((live.currentReps / live.targetReps) * 100))
-    : finished ? 100 : 0;
+    : 0;
   const exercise = inUse
     ? "Tracker in use"
     : active ? live.exerciseName || "Getting ready" : finished ? "Workout finished" : "Ready when you are";
@@ -239,7 +288,7 @@ function trackerCard(tracker, serverTime) {
     ? "Someone else is using this tracker. You can start when their workout ends."
     : active
       ? live.message || "Keep going!"
-      : finished ? "Well done. Press Start for another workout." : "Press Start to begin your workout.";
+      : finished ? "Check your recorded reps in Past workouts." : "Press Start to begin your workout.";
   const feedback = commandFeedback(tracker.lastCommand);
   const deviceId = escapeHtml(tracker.deviceId);
 
@@ -261,7 +310,7 @@ function trackerCard(tracker, serverTime) {
 
       <div class="live-numbers">
         <div><strong>${active ? escapeHtml(live.currentReps) : "–"}</strong><span>of ${active ? escapeHtml(live.targetReps) : "–"} reps</span></div>
-        <div><strong>${active && live.bpm ? escapeHtml(live.bpm) : "–"}</strong><span>heart rate (BPM)</span></div>
+        <div><strong>${active && live.bpm ? escapeHtml(live.bpm) : "–"}</strong><span>estimated BPM</span></div>
         <div><strong>${active ? formatDuration(displayedSeconds(live, serverTime)) : finished ? formatDuration(live.elapsedSeconds) : "00:00"}</strong><span>time</span></div>
       </div>
 
@@ -276,7 +325,7 @@ function trackerCard(tracker, serverTime) {
           ${busy || !active ? "disabled" : ""}>End workout</button>
       </div>
 
-      ${tracker.online ? "" : `<p class="offline-help">Your tracker is not connected. Check that it is switched on and that the laptop bridge is running, then wait a few seconds.</p>`}
+      ${tracker.online ? "" : `<p class="offline-help">Your tracker is not connected. Check that it is switched on, then ask your care team for help if it stays offline.</p>`}
       <p class="command-feedback ${feedback.kind}">${escapeHtml(feedback.text)}</p>
     </article>`;
 }
@@ -285,41 +334,63 @@ function renderTrackers(trackers, serverTime) {
   elements.noTracker.hidden = trackers.length > 0;
   elements.trackerList.hidden = trackers.length === 0;
   const html = trackers.map((tracker) => trackerCard(tracker, serverTime)).join("");
-  // Redrawing only on change keeps keyboard focus on the buttons.
+  // Update only on change and keep keyboard focus on the equivalent control.
   if (html !== state.trackerHtml) {
+    const focused = document.activeElement;
+    const command = elements.trackerList.contains(focused) ? focused.dataset.command : null;
+    const deviceId = command ? focused.dataset.deviceId : null;
     elements.trackerList.innerHTML = html;
+    if (command) {
+      const replacement = [...elements.trackerList.querySelectorAll("[data-command]")]
+        .find((button) => button.dataset.command === command && button.dataset.deviceId === deviceId);
+      if (replacement && !replacement.disabled) replacement.focus({ preventScroll: true });
+    }
     state.trackerHtml = html;
   }
 }
 
 async function sendCommand(button) {
   const { command, deviceId } = button.dataset;
+  const patient = state.patient;
+  if (!patient || state.sending.has(deviceId) || !elements.connectionStatus.hidden) return;
 
   state.sending.add(deviceId);
   button.disabled = true;
   try {
     await api.command(command, deviceId);
   } catch (error) {
-    if (handleAuthError(error)) return;
+    if (state.patient !== patient || handleAuthError(error)) return;
     showToast(error.message, "error");
   } finally {
-    state.sending.delete(deviceId);
-    loadStatus();
+    if (state.patient === patient) {
+      state.sending.delete(deviceId);
+      state.trackerHtml = "";
+      loadStatus();
+    }
   }
 }
 
 /* ---------- History ---------- */
 
 async function loadHistory() {
-  if (!state.patient) return;
+  const patient = state.patient;
+  if (!patient) return;
   try {
     const { workouts } = await api.workouts();
+    if (state.patient !== patient) return;
     state.workouts = workouts;
     renderHistory(workouts);
   } catch (error) {
-    if (handleAuthError(error)) return;
+    if (state.patient !== patient || handleAuthError(error)) return;
     showToast(error.message, "error");
   }
+}
+
+function repSummary(workout) {
+  const exercises = workout.exercises ?? [];
+  if (!exercises.length || workout.status === "active") return "";
+  const short = exercises.filter((exercise) => exercise.actualReps < exercise.targetReps).length;
+  return short ? `${short} of ${exercises.length} exercises below target` : "All saved exercise targets reached";
 }
 
 function renderHistory(workouts) {
@@ -330,10 +401,10 @@ function renderHistory(workouts) {
       (workout) => `
       <tr>
         <td data-label="Date">${escapeHtml(formatDate(workout.startedAt))}</td>
-        <td data-label="Status"><span class="history-status ${escapeHtml(workout.status)}">${escapeHtml(statusLabel(workout.status))}</span></td>
-        <td data-label="Reps"><span><strong>${escapeHtml(workout.totalReps)}</strong> / ${escapeHtml(workout.targetReps)}</span></td>
+        <td data-label="Status"><span class="history-status ${escapeHtml(workout.status)}">${escapeHtml(workout.status === "completed" ? "Session finished" : statusLabel(workout.status))}</span></td>
+        <td data-label="Reps"><span><strong>${escapeHtml(workout.totalReps)}</strong> / ${escapeHtml(workout.targetReps)}</span><small>${escapeHtml(repSummary(workout))}</small></td>
         <td data-label="Duration">${formatDuration(workout.durationSeconds)}</td>
-        <td data-label="Avg. BPM">${workout.averageBpm ?? "–"}</td>
+        <td data-label="Avg. BPM">${escapeHtml(workout.averageBpm ?? "–")}</td>
         <td><button class="row-button" type="button" data-workout-id="${escapeHtml(workout.id)}" aria-label="View workout details">→</button></td>
       </tr>`,
     )
@@ -351,9 +422,10 @@ function openWorkout(id) {
     <div class="dialog-metrics">
       <div><strong>${escapeHtml(workout.totalReps)}/${escapeHtml(workout.targetReps)}</strong><span>Total reps</span></div>
       <div><strong>${formatDuration(workout.durationSeconds)}</strong><span>Duration</span></div>
-      <div><strong>${workout.averageBpm ?? "–"}</strong><span>Avg. BPM</span></div>
+      <div><strong>${escapeHtml(workout.averageBpm ?? "–")}</strong><span>Est. avg. BPM</span></div>
     </div>
-    <span class="history-status ${escapeHtml(workout.status)}">${escapeHtml(statusLabel(workout.status))}</span>
+    <span class="history-status ${escapeHtml(workout.status)}">${escapeHtml(workout.status === "completed" ? "Session finished" : statusLabel(workout.status))}</span>
+    <p>${escapeHtml(repSummary(workout))}</p>
     <h3>Exercises</h3>
     <div class="dialog-exercises">
       ${
@@ -380,6 +452,7 @@ function bindEvents() {
   elements.loginForm.addEventListener("submit", handleLogin);
   elements.logoutButton.addEventListener("click", handleLogout);
   $("#refresh-history").addEventListener("click", loadHistory);
+  elements.refreshPlan.addEventListener("click", loadPlan);
 
   document.addEventListener("click", (event) => {
     const commandButton = event.target.closest("[data-command]");
