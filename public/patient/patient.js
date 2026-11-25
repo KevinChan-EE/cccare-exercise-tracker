@@ -420,8 +420,13 @@ function updateVoiceButtons() {
   const on = state.voice.enabled;
   elements.voiceToggle.hidden = !voiceSupported;
   elements.bigVoice.hidden = !voiceSupported;
-  elements.voiceToggle.textContent = on ? "🔊 Voice on" : "🔈 Voice off";
-  elements.bigVoice.textContent = on ? "🔊" : "🔇";
+  // Drawn icons follow the theme's text colour; emoji speakers draw in a fixed
+  // grey that disappears on the light theme.
+  const icon = `<svg viewBox="0 0 24 24" class="voice-icon" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9H4Z" />${
+    on ? '<path d="M16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12" />' : '<path d="m16.5 9.5 4.5 5m0-5-4.5 5" />'
+  }</svg>`;
+  elements.voiceToggle.innerHTML = `${icon}<span>${on ? "Voice on" : "Voice off"}</span>`;
+  elements.bigVoice.innerHTML = icon;
   elements.bigVoice.setAttribute("aria-label", on ? "Turn voice off" : "Turn voice on");
   for (const button of [elements.voiceToggle, elements.bigVoice]) {
     button.setAttribute("aria-pressed", String(on));

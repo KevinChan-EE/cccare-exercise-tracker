@@ -13,6 +13,7 @@ A school-project prototype that lets CCCARE staff sign in and view live exercise
 - JSON API ready for a direct Arduino connection or a laptop bridge
 - Cloudflare D1 SQL database
 - Responsive phone, tablet, and desktop interface
+- Light and dark themes: a sun/moon button on the sign-in cards and in the top bar switches between them. Dark is the default and the choice is remembered on that device.
 
 The dashboard and history require a staff login. The tracker endpoints used by the Arduino bridge (`start`, `update`, `complete`) need the tracker's device secret instead (see **Device secret** below).
 

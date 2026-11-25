@@ -133,6 +133,11 @@ async function main() {
   // The page itself.
   const page = await call("GET", "/patient/");
   check("patient page is served at /patient/", page.status === 200 && page.text.includes("Patient sign in"), `status ${page.status}`);
+  const staffPage = await call("GET", "/");
+  const theme = await call("GET", "/theme.js");
+  check("both pages load the light/dark theme script and it is served",
+    page.text.includes("/theme.js") && staffPage.text.includes("/theme.js") && theme.status === 200 && theme.text.includes("cccare-theme"),
+    `staff ${staffPage.status}, theme.js ${theme.status}`);
   const bare = await call("GET", "/patient", { redirect: "manual" });
   check("/patient without a slash reaches the page", bare.status === 200 || (bare.status >= 300 && bare.status < 400), `status ${bare.status}`);
   check("patient script is served", (await call("GET", "/patient/patient.js")).status === 200);
