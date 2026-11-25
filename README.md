@@ -120,14 +120,23 @@ Staff create patient logins and assign trackers from the command line. Add `--re
 
 `patient:add` asks for the password twice (at least 8 characters). A tracker needs a device secret from `npm run device:add` before it can be assigned. A patient's history starts from the time the tracker was assigned to them.
 
-**Test patients on the live Cloudflare site:** 10 patients share the tracker `arduino-uno-r4-1`:
+**Demo patients on the live Cloudflare site:** 10 patients share the tracker `arduino-uno-r4-1`. Each username is the name, and each password is the name followed by `123` (for example `Kevin` / `Kevin123`). Usernames are not case-sensitive; passwords are.
 
-| Username | Password |
-| --- | --- |
-| patient1 | patient1password |
-| patient2 | patient2password |
-| ... | ... |
-| patient10 | patient10password |
+| Username | Password | | Username | Password |
+| --- | --- | --- | --- | --- |
+| Amy | Amy123 | | Linda | Linda123 |
+| Emma | Emma123 | | Alex | Alex123 |
+| Mike | Mike123 | | David | David123 |
+| Sarah | Sarah123 | | Mia | Mia123 |
+| Huyi | Huyi123 | | Kevin | Kevin123 |
+
+These passwords are shorter than the usual 8-character minimum and were set directly in the database for the demo, so `patient:add` would refuse them. Do not reuse them for real patients.
+
+The demo patients other than Amy and Kevin have practice workout history (generated from Amy's and Kevin's real workouts) so their profiles are not empty. Practice workouts have ids starting with `demo-`. To remove them:
+
+```bash
+npx wrangler d1 execute cccare-exercise-tracker --remote --command "DELETE FROM exercise_results WHERE workout_session_id LIKE 'demo-%'; DELETE FROM workout_sessions WHERE id LIKE 'demo-%';"
+```
 
 ### Staff patient profiles
 
