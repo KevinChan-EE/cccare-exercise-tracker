@@ -363,7 +363,7 @@ function trackerCard(tracker, serverTime) {
           ${busy || !active ? "disabled" : ""}>End workout</button>
       </div>
 
-      ${tracker.online ? "" : `<p class="offline-help">Your tracker is not connected. Check that it is switched on, then ask your care team for help if it stays offline.</p>`}
+      ${tracker.online ? "" : `<p class="offline-help">Your tracker is not connected. Check that it is switched on, then ask your CCCARE team for help if it stays offline.</p>`}
       <p class="command-feedback ${feedback.kind}">${escapeHtml(feedback.text)}</p>
     </article>`;
 }
