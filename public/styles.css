@@ -6,8 +6,8 @@
   --surface: rgba(20, 24, 34, 0.88);
   --surface-solid: #151a25;
   --surface-raised: #1b2130;
-  --line: rgba(255, 255, 255, 0.09);
-  --line-strong: rgba(255, 255, 255, 0.16);
+  --line: rgb(var(--ink) / 0.09);
+  --line-strong: rgb(var(--ink) / 0.16);
   --text: #f6f8fb;
   --muted: #929bad;
   --cyan: #25e0c0;
@@ -23,6 +23,156 @@
   --radius-large: 24px;
   --radius: 17px;
   --shadow: 0 24px 70px rgba(0, 0, 0, 0.28);
+
+  /* Everything below also changes in light mode. "ink" is the colour of the
+     faint overlays that give panels and buttons their depth: white on the
+     dark theme, dark navy on the light one. Used as rgb(var(--ink) / 0.04). */
+  --ink: 255 255 255;
+  --text-soft: #dce1ea;
+  --text-dim: #c8ced9;
+  --faint: #687185;
+  --faint-2: #3f4757;
+  --on-cyan: #05211c;
+  --cyan-hover: #4ce8cd;
+  --cyan-bright: #61f0d8;
+  --on-danger: #ffc0c7;
+  --danger-text: #ff9eaa;
+  --on-success: #8aebb7;
+  --on-violet: #cabcff;
+  --on-amber: #ffc66f;
+  --topbar-bg: rgba(8, 11, 17, 0.84);
+  --nav-bg: rgba(18, 22, 31, 0.94);
+  --input-bg: rgba(5, 8, 13, 0.55);
+  --inset-bg: rgba(4, 7, 12, 0.3);
+  --dialog-bg: #151a24;
+  --toast-bg: #202634;
+  --backdrop: rgba(3, 5, 9, 0.76);
+  --glow-1: rgba(37, 224, 192, 0.08);
+  --glow-2: rgba(156, 124, 255, 0.07);
+  --big-glow: #10222a;
+  --focus-ring: rgba(37, 224, 192, 0.38);
+  --shadow-dialog: 0 40px 100px rgba(0, 0, 0, 0.58);
+  --shadow-toast: 0 18px 50px rgba(0, 0, 0, 0.4);
+}
+
+/* Light mode. Chosen with the sun/moon button (see theme.js). The accent
+   colours are darker than on the dark theme so text in them stays readable
+   on white. */
+:root[data-theme="light"] {
+  color-scheme: light;
+  --bg: #f3f5f9;
+  --surface: rgba(255, 255, 255, 0.92);
+  --surface-solid: #ffffff;
+  --surface-raised: #f1f4f9;
+  --line: rgba(16, 24, 40, 0.11);
+  --line-strong: rgba(16, 24, 40, 0.2);
+  --text: #101828;
+  --muted: #566074;
+  --cyan: #08806d;
+  --cyan-soft: rgba(8, 128, 109, 0.1);
+  --pink: #d42a70;
+  --pink-soft: rgba(212, 42, 112, 0.09);
+  --violet: #6a4bd8;
+  --violet-soft: rgba(106, 75, 216, 0.1);
+  --amber: #a35f00;
+  --amber-soft: rgba(163, 95, 0, 0.1);
+  --danger: #cf2b3d;
+  --success: #14803f;
+  --shadow: 0 18px 50px rgba(16, 24, 40, 0.1);
+
+  --ink: 16 24 40;
+  --text-soft: #1f2937;
+  --text-dim: #3b4659;
+  --faint: #6b7588;
+  --faint-2: #a3acbb;
+  --on-cyan: #ffffff;
+  --cyan-hover: #066a5a;
+  --cyan-bright: #19b59d;
+  --on-danger: #a31d2d;
+  --danger-text: #b3202f;
+  --on-success: #0e6b35;
+  --on-violet: #5337b3;
+  --on-amber: #8a5000;
+  --topbar-bg: rgba(255, 255, 255, 0.86);
+  --nav-bg: rgba(255, 255, 255, 0.96);
+  --input-bg: #ffffff;
+  --inset-bg: rgba(16, 24, 40, 0.035);
+  --dialog-bg: #ffffff;
+  --toast-bg: #ffffff;
+  --backdrop: rgba(16, 24, 40, 0.45);
+  --glow-1: rgba(8, 128, 109, 0.07);
+  --glow-2: rgba(106, 75, 216, 0.06);
+  --big-glow: #dff3ee;
+  --focus-ring: rgba(8, 128, 109, 0.5);
+  --shadow-dialog: 0 30px 80px rgba(16, 24, 40, 0.25);
+  --shadow-toast: 0 14px 40px rgba(16, 24, 40, 0.18);
+}
+
+:root[data-theme="light"] .ambient {
+  opacity: 0.08;
+}
+
+/* The stat and shortcut cards are white cards in light mode, not grey tints. */
+:root[data-theme="light"] .metric-card,
+:root[data-theme="light"] .shortcut-card {
+  background: var(--surface-solid);
+  box-shadow: 0 1px 2px rgba(16, 24, 40, 0.05), 0 8px 22px rgba(16, 24, 40, 0.05);
+}
+
+:root[data-theme="light"] .shortcut-card:hover,
+:root[data-theme="light"] .shortcut-card:focus-visible {
+  background: var(--surface-raised);
+}
+
+/* Sun/moon button that switches theme. It shows the mode it switches to. */
+.theme-toggle {
+  display: inline-grid;
+  flex: 0 0 auto;
+  width: 42px;
+  height: 42px;
+  place-items: center;
+  border: 1px solid var(--line);
+  border-radius: 50%;
+  background: rgb(var(--ink) / 0.035);
+  color: var(--text-soft);
+  cursor: pointer;
+  transition: background 150ms ease, border-color 150ms ease;
+}
+
+.theme-toggle:hover,
+.theme-toggle:focus-visible {
+  border-color: var(--line-strong);
+  background: rgb(var(--ink) / 0.075);
+}
+
+.theme-toggle svg {
+  width: 20px;
+  height: 20px;
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.8;
+}
+
+.theme-toggle .icon-moon,
+:root[data-theme="light"] .theme-toggle .icon-sun {
+  display: none;
+}
+
+:root[data-theme="light"] .theme-toggle .icon-moon {
+  display: block;
+}
+
+/* On the sign-in cards the button sits in the top-right corner. */
+.login-card {
+  position: relative;
+}
+
+.login-theme {
+  position: absolute;
+  top: 18px;
+  right: 18px;
 }
 
 * {
@@ -39,8 +189,8 @@ body {
   margin: 0;
   overflow-x: hidden;
   background:
-    radial-gradient(circle at 8% -10%, rgba(37, 224, 192, 0.08), transparent 30rem),
-    radial-gradient(circle at 100% 35%, rgba(156, 124, 255, 0.07), transparent 32rem),
+    radial-gradient(circle at 8% -10%, var(--glow-1), transparent 30rem),
+    radial-gradient(circle at 100% 35%, var(--glow-2), transparent 32rem),
     var(--bg);
   color: var(--text);
   font-family: "DM Sans", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
@@ -64,7 +214,7 @@ button {
 button:focus-visible,
 a:focus-visible,
 input:focus-visible {
-  outline: 3px solid rgba(37, 224, 192, 0.38);
+  outline: 3px solid var(--focus-ring);
   outline-offset: 3px;
 }
 
@@ -109,7 +259,7 @@ svg {
   min-height: 82px;
   padding: 12px clamp(20px, 4vw, 64px);
   border-bottom: 1px solid var(--line);
-  background: rgba(8, 11, 17, 0.84);
+  background: var(--topbar-bg);
   backdrop-filter: blur(20px);
 }
 
@@ -130,7 +280,7 @@ svg {
   border: 1px solid rgba(37, 224, 192, 0.28);
   border-radius: 14px;
   background: linear-gradient(145deg, rgba(37, 224, 192, 0.18), rgba(37, 224, 192, 0.06));
-  box-shadow: inset 0 1px rgba(255, 255, 255, 0.08), 0 8px 24px rgba(37, 224, 192, 0.08);
+  box-shadow: inset 0 1px rgb(var(--ink) / 0.08), 0 8px 24px rgba(37, 224, 192, 0.08);
   color: var(--cyan);
 }
 
@@ -167,7 +317,7 @@ svg {
   padding: 5px;
   border: 1px solid var(--line);
   border-radius: 14px;
-  background: rgba(255, 255, 255, 0.025);
+  background: rgb(var(--ink) / 0.025);
 }
 
 .nav-item {
@@ -246,7 +396,7 @@ body[data-auth="signed-in"] .login-screen {
   padding: 4px;
   border: 1px solid var(--line);
   border-radius: 14px;
-  background: rgba(255, 255, 255, 0.025);
+  background: rgb(var(--ink) / 0.025);
 }
 
 .login-switch a {
@@ -262,7 +412,7 @@ body[data-auth="signed-in"] .login-screen {
 .login-switch a:hover,
 .login-switch a:focus-visible {
   color: var(--text);
-  background: rgba(255, 255, 255, 0.05);
+  background: rgb(var(--ink) / 0.05);
   outline: none;
 }
 
@@ -290,7 +440,7 @@ body[data-auth="signed-in"] .login-screen {
 }
 
 .login-form label {
-  color: #bfc6d3;
+  color: var(--text-dim);
   font-size: 0.75rem;
   font-weight: 600;
 }
@@ -303,7 +453,7 @@ body[data-auth="signed-in"] .login-screen {
   border: 1px solid var(--line);
   border-radius: 10px;
   outline: 0;
-  background: rgba(5, 8, 13, 0.55);
+  background: var(--input-bg);
   color: var(--text);
   font-size: 0.85rem;
   transition: border-color 150ms ease, box-shadow 150ms ease;
@@ -324,7 +474,7 @@ body[data-auth="signed-in"] .login-screen {
   border: 1px solid rgba(255, 100, 116, 0.3);
   border-radius: 10px;
   background: rgba(255, 100, 116, 0.08);
-  color: #ffc0c7;
+  color: var(--on-danger);
   font-size: 0.78rem;
 }
 
@@ -358,7 +508,7 @@ body[data-auth="signed-in"] .login-screen {
   padding: 8px 12px;
   border: 1px solid var(--line);
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.025);
+  background: rgb(var(--ink) / 0.025);
   color: var(--muted);
   font-size: 0.75rem;
   font-weight: 600;
@@ -374,7 +524,7 @@ body[data-auth="signed-in"] .login-screen {
 }
 
 .connection-pill.online {
-  color: #b8f8db;
+  color: var(--on-success);
 }
 
 .connection-pill.online .status-dot {
@@ -383,7 +533,7 @@ body[data-auth="signed-in"] .login-screen {
 }
 
 .connection-pill.offline {
-  color: #ffabb5;
+  color: var(--on-danger);
 }
 
 .connection-pill.offline .status-dot {
@@ -491,18 +641,18 @@ body[data-auth="signed-in"] .login-screen {
 
 .button-primary {
   background: var(--cyan);
-  color: #05211c;
+  color: var(--on-cyan);
   box-shadow: 0 10px 30px rgba(37, 224, 192, 0.13);
 }
 
 .button-primary:hover:not(:disabled) {
-  background: #4ce8cd;
+  background: var(--cyan-hover);
 }
 
 .button-accent {
   border-color: rgba(156, 124, 255, 0.26);
   background: var(--violet-soft);
-  color: #c8b8ff;
+  color: var(--on-violet);
 }
 
 .button-accent:hover:not(:disabled) {
@@ -512,19 +662,19 @@ body[data-auth="signed-in"] .login-screen {
 
 .button-secondary {
   border-color: var(--line);
-  background: rgba(255, 255, 255, 0.035);
-  color: #d6dbe5;
+  background: rgb(var(--ink) / 0.035);
+  color: var(--text-soft);
 }
 
 .button-secondary:hover:not(:disabled) {
   border-color: var(--line-strong);
-  background: rgba(255, 255, 255, 0.065);
+  background: rgb(var(--ink) / 0.065);
 }
 
 .button-danger {
   border-color: rgba(255, 100, 116, 0.25);
   background: rgba(255, 100, 116, 0.08);
-  color: #ff9eaa;
+  color: var(--danger-text);
 }
 
 .button-danger:hover:not(:disabled) {
@@ -553,8 +703,8 @@ body[data-auth="signed-in"] .login-screen {
   padding: 21px;
   border: 1px solid var(--line);
   border-radius: var(--radius);
-  background: linear-gradient(145deg, rgba(255, 255, 255, 0.035), rgba(255, 255, 255, 0.015));
-  box-shadow: inset 0 1px rgba(255, 255, 255, 0.025);
+  background: linear-gradient(145deg, rgb(var(--ink) / 0.035), rgb(var(--ink) / 0.015));
+  box-shadow: inset 0 1px rgb(var(--ink) / 0.025);
 }
 
 .metric-card::after {
@@ -597,7 +747,7 @@ body[data-auth="signed-in"] .login-screen {
   padding: 16px 18px;
   border: 1px solid var(--line);
   border-radius: var(--radius);
-  background: linear-gradient(145deg, rgba(255, 255, 255, 0.035), rgba(255, 255, 255, 0.015));
+  background: linear-gradient(145deg, rgb(var(--ink) / 0.035), rgb(var(--ink) / 0.015));
   color: var(--text);
   font: inherit;
   text-align: left;
@@ -608,7 +758,7 @@ body[data-auth="signed-in"] .login-screen {
 .shortcut-card:hover,
 .shortcut-card:focus-visible {
   border-color: var(--line-strong);
-  background: linear-gradient(145deg, rgba(255, 255, 255, 0.06), rgba(255, 255, 255, 0.025));
+  background: linear-gradient(145deg, rgb(var(--ink) / 0.06), rgb(var(--ink) / 0.025));
   outline: none;
 }
 
@@ -698,7 +848,7 @@ body[data-auth="signed-in"] .login-screen {
   border: 1px solid var(--line);
   border-radius: var(--radius-large);
   background: var(--surface);
-  box-shadow: var(--shadow), inset 0 1px rgba(255, 255, 255, 0.025);
+  box-shadow: var(--shadow), inset 0 1px rgb(var(--ink) / 0.025);
   backdrop-filter: blur(16px);
 }
 
@@ -761,7 +911,7 @@ body[data-auth="signed-in"] .login-screen {
   padding: 20px;
   border: 1px solid var(--line);
   border-radius: 18px;
-  background: rgba(255, 255, 255, 0.025);
+  background: rgb(var(--ink) / 0.025);
   transition: border-color 180ms ease, transform 180ms ease;
 }
 
@@ -772,7 +922,7 @@ body[data-auth="signed-in"] .login-screen {
 
 .device-card.active {
   border-color: rgba(37, 224, 192, 0.2);
-  background: linear-gradient(150deg, rgba(37, 224, 192, 0.06), rgba(255, 255, 255, 0.02) 48%);
+  background: linear-gradient(150deg, rgba(37, 224, 192, 0.06), rgb(var(--ink) / 0.02) 48%);
 }
 
 .device-card.offline {
@@ -794,7 +944,7 @@ body[data-auth="signed-in"] .login-screen {
   border: 1px solid rgba(156, 124, 255, 0.22);
   border-radius: 13px;
   background: var(--violet-soft);
-  color: #cabcff;
+  color: var(--on-violet);
   font-family: "Manrope", sans-serif;
   font-weight: 800;
 }
@@ -836,7 +986,7 @@ body[data-auth="signed-in"] .login-screen {
 .device-state {
   padding: 6px 8px;
   background: rgba(69, 220, 137, 0.09);
-  color: #8aebb7;
+  color: var(--on-success);
 }
 
 .device-state i {
@@ -856,7 +1006,7 @@ body[data-auth="signed-in"] .login-screen {
   padding: 17px;
   border: 1px solid var(--line);
   border-radius: 14px;
-  background: rgba(4, 7, 12, 0.3);
+  background: var(--inset-bg);
 }
 
 .current-exercise span,
@@ -915,7 +1065,7 @@ body[data-auth="signed-in"] .login-screen {
   height: 5px;
   overflow: hidden;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.08);
+  background: rgb(var(--ink) / 0.08);
 }
 
 .card-progress i {
@@ -923,7 +1073,7 @@ body[data-auth="signed-in"] .login-screen {
   width: 0;
   height: 100%;
   border-radius: inherit;
-  background: linear-gradient(90deg, var(--cyan), #61f0d8);
+  background: linear-gradient(90deg, var(--cyan), var(--cyan-bright));
   transition: width 320ms ease;
 }
 
@@ -979,8 +1129,8 @@ body[data-auth="signed-in"] .login-screen {
   place-items: center;
   border: 1px solid var(--line);
   border-radius: 21px;
-  background: rgba(255, 255, 255, 0.025);
-  color: #657085;
+  background: rgb(var(--ink) / 0.025);
+  color: var(--faint);
 }
 
 .empty-icon svg {
@@ -1017,7 +1167,7 @@ th {
 }
 
 td {
-  color: #dce1ea;
+  color: var(--text-soft);
   font-size: 0.78rem;
 }
 
@@ -1026,7 +1176,7 @@ tbody tr {
 }
 
 tbody tr:hover {
-  background: rgba(255, 255, 255, 0.022);
+  background: rgb(var(--ink) / 0.022);
 }
 
 tbody tr:last-child td {
@@ -1050,7 +1200,7 @@ td small {
 
 .history-status.completed {
   background: rgba(69, 220, 137, 0.11);
-  color: #8aebb7;
+  color: var(--on-success);
 }
 
 .history-status.active {
@@ -1060,7 +1210,7 @@ td small {
 
 .history-status.ended_early {
   background: var(--amber-soft);
-  color: #ffc66f;
+  color: var(--on-amber);
 }
 
 .row-button {
@@ -1070,7 +1220,7 @@ td small {
   place-items: center;
   border: 1px solid var(--line);
   border-radius: 9px;
-  background: rgba(255, 255, 255, 0.025);
+  background: rgb(var(--ink) / 0.025);
   color: var(--cyan);
   cursor: pointer;
 }
@@ -1121,7 +1271,7 @@ td small {
 footer {
   padding: 22px 20px 34px;
   border-top: 1px solid var(--line);
-  color: #687185;
+  color: var(--faint);
   font-size: 0.7rem;
   text-align: center;
 }
@@ -1132,7 +1282,7 @@ footer p {
 
 footer span {
   padding: 0 7px;
-  color: #3f4757;
+  color: var(--faint-2);
 }
 
 .workout-dialog {
@@ -1143,13 +1293,13 @@ footer span {
   border: 1px solid var(--line-strong);
   border-radius: 22px;
   outline: 0;
-  background: #151a24;
+  background: var(--dialog-bg);
   color: var(--text);
-  box-shadow: 0 40px 100px rgba(0, 0, 0, 0.58);
+  box-shadow: var(--shadow-dialog);
 }
 
 .workout-dialog::backdrop {
-  background: rgba(3, 5, 9, 0.76);
+  background: var(--backdrop);
   backdrop-filter: blur(6px);
 }
 
@@ -1166,7 +1316,7 @@ footer span {
   place-items: center;
   border: 1px solid var(--line);
   border-radius: 10px;
-  background: rgba(255, 255, 255, 0.035);
+  background: rgb(var(--ink) / 0.035);
   color: var(--muted);
   cursor: pointer;
   font-size: 1.4rem;
@@ -1198,7 +1348,7 @@ footer span {
   padding: 15px;
   border: 1px solid var(--line);
   border-radius: 12px;
-  background: rgba(255, 255, 255, 0.022);
+  background: rgb(var(--ink) / 0.022);
 }
 
 .dialog-metrics strong {
@@ -1273,7 +1423,7 @@ footer span {
 }
 
 .dialog-exercises b {
-  color: #c8ced9;
+  color: var(--text-dim);
   font-size: 0.75rem;
 }
 
@@ -1290,9 +1440,9 @@ footer span {
   padding: 12px 15px;
   border: 1px solid var(--line-strong);
   border-radius: 11px;
-  background: #202634;
-  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.4);
-  color: #e5e9f0;
+  background: var(--toast-bg);
+  box-shadow: var(--shadow-toast);
+  color: var(--text-soft);
   font-size: 0.76rem;
   opacity: 0;
   pointer-events: none;
@@ -1311,7 +1461,7 @@ footer span {
 
 .toast.error {
   border-color: rgba(255, 100, 116, 0.3);
-  color: #ffc0c7;
+  color: var(--on-danger);
 }
 
 .sr-only {
@@ -1380,8 +1530,8 @@ footer span {
     margin: 0;
     padding: 6px;
     border-color: var(--line-strong);
-    background: rgba(18, 22, 31, 0.94);
-    box-shadow: 0 18px 50px rgba(0, 0, 0, 0.45);
+    background: var(--nav-bg);
+    box-shadow: var(--shadow-toast);
     backdrop-filter: blur(18px);
   }
 
@@ -1460,7 +1610,7 @@ footer span {
     padding: 10px 84px 10px 10px;
     border: 1px solid var(--line);
     border-radius: 14px;
-    background: rgba(255, 255, 255, 0.02);
+    background: rgb(var(--ink) / 0.02);
   }
 
   .table-wrap td {
@@ -1584,7 +1734,7 @@ footer span {
 }
 
 .clickable-row:hover td {
-  background: rgba(255, 255, 255, 0.02);
+  background: rgb(var(--ink) / 0.02);
 }
 
 .small {
@@ -1630,7 +1780,7 @@ footer span {
   padding: 10px;
   border: 1px solid var(--line);
   border-radius: 12px;
-  background: rgba(255, 255, 255, 0.02);
+  background: rgb(var(--ink) / 0.02);
 }
 
 .plan-number {
@@ -1648,7 +1798,7 @@ footer span {
   border: 1px solid var(--line);
   border-radius: 9px;
   outline: 0;
-  background: rgba(5, 8, 13, 0.55);
+  background: var(--input-bg);
   color: var(--text);
   font: inherit;
   font-size: 0.82rem;
@@ -1677,7 +1827,7 @@ footer span {
   height: 32px;
   border: 1px solid var(--line);
   border-radius: 9px;
-  background: rgba(255, 255, 255, 0.04);
+  background: rgb(var(--ink) / 0.04);
   color: var(--text);
   cursor: pointer;
   font-size: 1rem;
@@ -1735,7 +1885,7 @@ footer span {
   padding: 12px 14px;
   border: 1px solid var(--line);
   border-radius: 12px;
-  background: rgba(255, 255, 255, 0.02);
+  background: rgb(var(--ink) / 0.02);
 }
 
 .note p {
